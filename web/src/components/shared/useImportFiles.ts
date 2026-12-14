@@ -1,0 +1,58 @@
+import { useCallback, useState } from 'react';
+import { useProjectStore } from '../../stores/projectStore';
+import { detectAssetType } from '../../engine/media/fileImport';
+
+/** File types VidaLoom can import, for <input accept>. */
+export const IMPORT_ACCEPT = [
+  '.mp4,.webm,.mov,.mkv,.m4v,.avi',
+  '.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus',
+  '.srt,.vtt,.ass,.ssa,.lrc,.sub',
+  'video/*,audio/*',
+].join(',');
+
+/**
+ * Imports video, audio and subtitle files as tracks (each goes to the bottom of its
+ * section). Unsupported files are skipped and reported.
+ */
+export function useImportFiles() {
+  const importMediaFile = useProjectStore((s) => s.importMediaFile);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const importFiles = useCallback(
+    async (files: FileList | File[] | null | undefined) => {
+      const list = Array.from(files ?? []);
+      if (list.length === 0) return;
+      setError(null);
+      setBusy(true);
+      const problems: string[] = [];
+      try {
+        for (const file of list) {
+          try {
+            detectAssetType(file);
+          } catch {
+            problems.push(
+              `"${file.name}" is not a supported video, audio or subtitle file.`
+            );
+            continue;
+          }
+          try {
+            await importMediaFile(file);
+          } catch (err) {
+            problems.push(
+              err instanceof Error
+                ? err.message
+                : `Could not import "${file.name}".`
+            );
+          }
+        }
+      } finally {
+        setBusy(false);
+        if (problems.length > 0) setError(problems.join(' '));
+      }
+    },
+    [importMediaFile]
+  );
+
+  return { importFiles, busy, error, clearError: () => setError(null) };
+}

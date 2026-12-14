@@ -1,0 +1,109 @@
+import { embeddedTrackTitle, probeEmbeddedTracks } from './embeddedTracks';
+
+export interface MediaSubtitleCheckResult {
+  hasSubtitles: boolean;
+  trackCount: number;
+  trackNames: string[];
+  /** Number of embedded audio streams (e.g. 2 for dual audio). */
+  audioTrackCount?: number;
+  mediaType: 'video' | 'audio';
+}
+
+/**
+ * Checks whether an uploaded media file (video or audio) contains embedded subtitle tracks.
+ * Audio files typically do not contain embedded subtitles.
+ * For video, uses Mediabunny container track demuxer with browser HTMLVideoElement textTracks fallback.
+ */
+export async function checkMediaSubtitles(file: File): Promise<MediaSubtitleCheckResult> {
+  const name = file.name.toLowerCase();
+  const isAudio =
+    file.type.startsWith('audio/') ||
+    /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(name);
+
+  if (isAudio) {
+    // Audio files do not carry embedded video subtitle tracks
+    return {
+      hasSubtitles: false,
+      trackCount: 0,
+      trackNames: [],
+      mediaType: 'audio',
+    };
+  }
+
+  // 1. Container streams: Mediabunny for audio/video, Matroska reader for subtitles
+  const embedded = await probeEmbeddedTracks(file);
+  const subtitleTracks = embedded.filter((t) => t.kind === 'subtitle');
+  const audioTracks = embedded.filter((t) => t.kind === 'audio');
+  if (subtitleTracks.length > 0) {
+    return {
+      hasSubtitles: true,
+      trackCount: subtitleTracks.length,
+      trackNames: subtitleTracks.map((t) => `${embeddedTrackTitle(t)} (${t.codec})`),
+      audioTrackCount: audioTracks.length,
+      mediaType: 'video',
+    };
+  }
+
+  // 2. Browser HTMLVideoElement textTracks check
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    try {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.muted = true;
+      video.playsInline = true;
+
+      const hasTrack = await new Promise<boolean>((resolve) => {
+        const timeout = setTimeout(() => {
+          cleanup();
+          resolve(false);
+        }, 3000);
+
+        const cleanup = () => {
+          clearTimeout(timeout);
+          video.removeAttribute('src');
+          video.load();
+        };
+
+        video.onloadedmetadata = () => {
+          const count = video.textTracks ? video.textTracks.length : 0;
+          cleanup();
+          resolve(count > 0);
+        };
+
+        video.onerror = () => {
+          cleanup();
+          resolve(false);
+        };
+
+        video.src = url;
+      });
+
+      URL.revokeObjectURL(url);
+
+      if (hasTrack) {
+        return {
+          hasSubtitles: true,
+          trackCount: 1,
+          trackNames: ['Embedded Text Track'],
+          audioTrackCount: audioTracks.length,
+          mediaType: 'video',
+        };
+      }
+    } catch {
+      // Ignore fallback errors
+    }
+  }
+
+  return {
+    hasSubtitles: false,
+    trackCount: 0,
+    trackNames: [],
+    audioTrackCount: audioTracks.length,
+    mediaType: 'video',
+  };
+}
+
+// Keep backwards-compatible alias
+export const checkVideoSubtitles = checkMediaSubtitles;
+export type VideoSubtitleCheckResult = MediaSubtitleCheckResult;
