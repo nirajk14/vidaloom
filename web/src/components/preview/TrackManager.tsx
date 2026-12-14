@@ -73,10 +73,15 @@ const OffsetInput: React.FC<{
   return (
     <label className="tl-offset-input" title="Exact offset in milliseconds">
       <input
-        type="number"
-        step={10}
+        // Plain text: typed only (no spinner, wheel or arrow-key stepping);
+        // the timeline bar is for moving it
+        type="text"
+        inputMode="numeric"
+        spellCheck={false}
         value={draft ?? String(offsetMs)}
-        onChange={(e) => setDraft(e.target.value)}
+        // Allow only what makes up a (signed) number of milliseconds
+        onChange={(e) => setDraft(e.target.value.replace(/[^0-9.-]/g, ''))}
+        onFocus={(e) => e.target.select()}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') commit();
