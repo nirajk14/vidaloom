@@ -46,7 +46,10 @@ const NOT_RENDERED: MediaTrackPlacement = {
 /**
  * Computes the local track time in seconds for a given composition time and offset.
  */
-export function getTrackTime(compositionTime: number, offsetSeconds = 0): number {
+export function getTrackTime(
+  compositionTime: number,
+  offsetSeconds = 0
+): number {
   return compositionTime - offsetSeconds;
 }
 
@@ -81,7 +84,10 @@ export function computeMediaTrackFrames({
   const safeFps = Math.max(1, fps);
   const safeRate = playbackRate > 0 ? playbackRate : 1;
   const safeSourceStart = Math.max(0, sourceStartTime);
-  const totalCompositionFrames = Math.max(1, Math.round(compositionDurationSeconds * safeFps));
+  const totalCompositionFrames = Math.max(
+    1,
+    Math.round(compositionDurationSeconds * safeFps)
+  );
 
   // Positive offset delays the start; negative offset skips into the source.
   const delaySeconds = Math.max(0, offsetSeconds);
@@ -96,8 +102,13 @@ export function computeMediaTrackFrames({
   if (trackDurationSeconds !== undefined) {
     const remainingSourceSeconds = trackDurationSeconds - effectiveSourceStart;
     if (remainingSourceSeconds <= 0) return NOT_RENDERED;
-    const playableFrames = Math.ceil((remainingSourceSeconds / safeRate) * safeFps);
-    sequenceDurationInFrames = Math.min(sequenceDurationInFrames, playableFrames);
+    const playableFrames = Math.ceil(
+      (remainingSourceSeconds / safeRate) * safeFps
+    );
+    sequenceDurationInFrames = Math.min(
+      sequenceDurationInFrames,
+      playableFrames
+    );
   }
 
   if (sequenceDurationInFrames <= 0) return NOT_RENDERED;
@@ -139,8 +150,14 @@ export function shiftCues(cues: CaptionCue[], offsetSeconds = 0): CaptionCue[] {
  * Computes how long the composition should be: long enough for every enabled
  * audio/video track to finish after its offset. Falls back to settings.duration.
  */
-export function computeCompositionDuration(project: CompositionProject): number {
-  const assetsById = new Map<string, Asset>(project.assets.map((a) => [a.id, a]));
+export function computeCompositionDuration(
+  project: CompositionProject,
+  /** End of the last cue per subtitle asset: sets the length when there is no media. */
+  subtitleEnds: Record<string, number> = {}
+): number {
+  const assetsById = new Map<string, Asset>(
+    project.assets.map((a) => [a.id, a])
+  );
   let maxEnd = 0;
 
   for (const layer of project.layers) {
@@ -151,13 +168,23 @@ export function computeCompositionDuration(project: CompositionProject): number 
 
     const rate = layer.playbackRate > 0 ? layer.playbackRate : 1;
     const offset = layer.offset ?? 0;
-    const playableSource = duration - (layer.sourceStartTime ?? 0) - Math.max(0, -offset) * rate;
+    const playableSource =
+      duration - (layer.sourceStartTime ?? 0) - Math.max(0, -offset) * rate;
     if (playableSource <= 0) continue;
 
     maxEnd = Math.max(maxEnd, Math.max(0, offset) + playableSource / rate);
   }
 
-  return maxEnd > 0 ? maxEnd : Math.max(1, project.settings.duration);
+  if (maxEnd > 0) return maxEnd;
+
+  // Subtitles only: as long as the shown subtitles
+  for (const layer of project.layers) {
+    if (layer.type !== 'caption' || !layer.visible || !layer.subtitleAssetId)
+      continue;
+    const end = subtitleEnds[layer.subtitleAssetId];
+    if (end) maxEnd = Math.max(maxEnd, Math.max(0, (layer.offset ?? 0) + end));
+  }
+  return maxEnd > 0 ? maxEnd + 1 : Math.max(1, project.settings.duration);
 }
 
 /**
@@ -165,7 +192,10 @@ export function computeCompositionDuration(project: CompositionProject): number 
  * Alternative tracks (e.g. dubs, subtitle languages) of the same type are
  * mutually exclusive; concurrent tracks never disable anything.
  */
-export function getConflictingAlternativeLayerIds(layer: Layer, layers: Layer[]): string[] {
+export function getConflictingAlternativeLayerIds(
+  layer: Layer,
+  layers: Layer[]
+): string[] {
   if (layer.type !== 'audio' && layer.type !== 'caption') return [];
   if (layer.trackRole !== 'alternative') return [];
 

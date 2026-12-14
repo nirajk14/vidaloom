@@ -20,16 +20,10 @@ import { CaptionStyleControls } from './CaptionStyleControls';
 import { ExportPanel } from '../export/ExportPanel';
 import { TrackManager } from './TrackManager';
 
-interface RemotionPlayerPreviewProps {
-  onBackToSetup: () => void;
-}
-
 /** Preview clock. Only sets how finely the preview steps; the export keeps the source timing. */
 const PREVIEW_FPS = 30;
 
-export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
-  onBackToSetup,
-}) => {
+export const RemotionPlayerPreview: React.FC = () => {
   const playerRef = useRef<PlayerRef>(null);
 
   const project = useProjectStore((s) => s.project);
@@ -109,7 +103,21 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
     : undefined;
   const canvasWidth = mainAsset?.width || 1920;
   const canvasHeight = mainAsset?.height || 1080;
-  const durationInSeconds = Math.max(1, computeCompositionDuration(project));
+  // Without video/audio (subtitles only), the preview lasts as long as the subtitles
+  const subtitleEnds = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(cuesByAssetId).map(([id, cues]) => [
+          id,
+          cues.reduce((end, c) => Math.max(end, c.end), 0),
+        ])
+      ),
+    [cuesByAssetId]
+  );
+  const durationInSeconds = Math.max(
+    1,
+    computeCompositionDuration(project, subtitleEnds)
+  );
   const durationInFrames = Math.max(1, Math.round(durationInSeconds * fps));
 
   const [showExport, setShowExport] = useState(false);
@@ -159,10 +167,6 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
     <div className="preview-player-container">
       {/* Top Bar Navigation & Info */}
       <div className="preview-topbar">
-        <button className="btn-back" onClick={onBackToSetup}>
-          ← Back to Setup
-        </button>
-
         <div className="preview-meta-info">
           <span className="meta-pill media-pill">
             {mediaTrackCount > 0
@@ -224,8 +228,8 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
       </div>
       <p className="preview-disclaimer">
         ℹ️ This is a browser preview. The exported video is made from your
-        original files, so it usually looks and sounds better than this
-        preview; the exact result depends on your export settings.
+        original files, so it usually looks and sounds better than this preview;
+        the exact result depends on your export settings.
       </p>
 
       {/* Collapsible Cue List Drawer */}

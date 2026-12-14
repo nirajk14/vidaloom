@@ -71,8 +71,17 @@ variables.
 
 ## Using VidaLoom
 
-1. Choose a video or audio file, and optionally a subtitle file.
-2. Open the preview. The **Timeline** shows one row per track:
+1. Drop a video, audio or subtitle file on the start screen (or click to
+   choose one). The editor opens with the preview right away. With no video,
+   the preview is black and says so; audio and subtitles still play.
+2. Use **＋ Import** (or drop files on the editor) to add more files: each
+   becomes a track at the bottom of its section.
+3. The **Timeline** has a Video, an Audio and a Subtitles section, one row
+   per track:
+   - **▲ / ▼** move a track within its section. The upper video is drawn on
+     top, and the export writes tracks in this order. Tracks that play
+     together (videos, and tracks set to **Concurrent**) show their
+     **Layer** number.
    - **Drag a bar** left or right to shift that track in time (right = later,
      left = earlier). Bars snap to 0, the playhead and other tracks' edges;
      hold **Alt** to move freely.
@@ -89,7 +98,7 @@ variables.
      Japanese audio, several subtitle tracks) is a track from the start.
      Streams the browser can't play are converted for the preview in the
      background (greyed out until ready).
-3. Click **⬇ Export**. VidaLoom copies the streams from your original files
+4. Click **⬇ Export**. VidaLoom copies the streams from your original files
    into a new file in the same format, with your offsets applied and
    unticked tracks left out. Nothing is re-encoded, so quality is unchanged
    (only what a format can't hold is converted, e.g. subtitles in MP4).

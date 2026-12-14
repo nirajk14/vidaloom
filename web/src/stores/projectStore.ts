@@ -166,6 +166,12 @@ interface ProjectState {
   setTrackEnabled: (layerId: string, enabled: boolean) => void;
   /** Includes/excludes a track from the exported file (the track always stays on the timeline). */
   setTrackIncluded: (layerId: string, included: boolean) => void;
+  /**
+   * Moves a track one row up or down within its section (video, audio or subtitles).
+   * Row order is the layer order: upper video tracks are drawn on top, and the export
+   * writes streams in this order.
+   */
+  moveTrack: (layerId: string, direction: -1 | 1) => void;
   setTrackOffset: (layerId: string, offsetSeconds: number) => void;
   setTrackRole: (layerId: string, role: TrackRole) => void;
   selectLayer: (layerId: string | null) => void;
@@ -194,8 +200,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const track = parent.embeddedTracks.find((t) => t.key === trackKey);
       if (!track || track.kind === 'video') continue;
 
+      // With activateFirst, track 0 of each kind is previewed, unless something of
+      // that kind is already being previewed (importing more files keeps the preview)
+      const layerType = track.kind === 'audio' ? 'audio' : 'caption';
       const enable = options?.activateFirst
-        ? !firstOfKind.has(track.kind)
+        ? !firstOfKind.has(track.kind) &&
+          !state.project.layers.some((l) => l.type === layerType && l.visible)
         : true;
       firstOfKind.add(track.kind);
       const native = track.kind === 'audio' && !!options?.nativeAudio;
@@ -759,6 +769,22 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         selectedLayerId:
           state.selectedLayerId === layerId ? null : state.selectedLayerId,
       };
+    });
+  },
+
+  moveTrack: (layerId, direction) => {
+    set((state) => {
+      const layers = [...state.project.layers];
+      const from = layers.findIndex((l) => l.id === layerId);
+      if (from === -1) return {};
+      const type = layers[from].type;
+      // Nearest track of the same section in that direction
+      let to = from + direction;
+      while (to >= 0 && to < layers.length && layers[to].type !== type)
+        to += direction;
+      if (to < 0 || to >= layers.length) return {};
+      [layers[from], layers[to]] = [layers[to], layers[from]];
+      return { project: { ...state.project, layers, updatedAt: Date.now() } };
     });
   },
 

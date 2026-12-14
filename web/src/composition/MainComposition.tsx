@@ -33,10 +33,13 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
     (l) => l.type === 'video' && l.visible && assetUrls[l.assetId]
   );
 
-  // Sort layers by zIndex
-  const sortedLayers = [...project.layers].sort(
-    (a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0)
-  );
+  // Timeline rows set the stacking: the upper track is drawn on top, so draw in
+  // reverse row order. (Subtitle tracks keep the order: the first shown one is the
+  // main, bottom-placed track.)
+  const sortedLayers = [
+    ...[...project.layers].reverse().filter((l) => l.type !== 'caption'),
+    ...project.layers.filter((l) => l.type === 'caption'),
+  ];
 
   /**
    * A video's own audio is heard only when its audio track is the one being
@@ -101,9 +104,9 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
     >
       {!hasVideoLayer && (
         <BackgroundLayerComponent
-          backgroundColor={project.settings.backgroundColor}
           width={width}
           height={height}
+          message="No video preview available"
         />
       )}
 

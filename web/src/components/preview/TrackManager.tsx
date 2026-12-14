@@ -9,7 +9,7 @@ import React, {
 import type { PlayerRef } from '@remotion/player';
 import { embeddedJobKey, useProjectStore } from '../../stores/projectStore';
 import { EmbeddedTrackAction } from '../shared/EmbeddedTrackAction';
-import { detectAssetType } from '../../engine/media/fileImport';
+import { IMPORT_ACCEPT, useImportFiles } from '../shared/useImportFiles';
 import { formatOffsetLabel } from '../../engine/timeline/trackOffset';
 import {
   TimeSpan,
@@ -33,10 +33,25 @@ import {
 
 type Track = VideoLayer | AudioLayer | CaptionLayer;
 
-interface Row {
-  layer: Track;
-  label: string;
-}
+type Section = 'video' | 'audio' | 'caption';
+
+const SECTION_TITLES: Record<Section, string> = {
+  video: 'Video',
+  audio: 'Audio',
+  caption: 'Subtitles',
+};
+
+type Row =
+  | { kind: 'section'; section: Section; count: number }
+  | {
+      kind: 'track';
+      layer: Track;
+      label: string;
+      /** Stacking position among the section's concurrent tracks (0 = top). */
+      layerIndex?: number;
+      first: boolean;
+      last: boolean;
+    };
 
 const SNAP_PIXELS = 8;
 const DRAG_START_PIXELS = 3;
@@ -102,8 +117,12 @@ const TrackHeader: React.FC<{
   layer: Track;
   label: string;
   selected: boolean;
-}> = ({ layer, label, selected }) => {
+  layerIndex?: number;
+  first: boolean;
+  last: boolean;
+}> = ({ layer, label, selected, layerIndex, first, last }) => {
   const selectLayer = useProjectStore((s) => s.selectLayer);
+  const moveTrack = useProjectStore((s) => s.moveTrack);
   const setTrackEnabled = useProjectStore((s) => s.setTrackEnabled);
   const setTrackIncluded = useProjectStore((s) => s.setTrackIncluded);
   const setTrackOffset = useProjectStore((s) => s.setTrackOffset);
@@ -140,71 +159,108 @@ const TrackHeader: React.FC<{
       } ${status ? `status-${status}` : ''}`}
       onClick={() => selectLayer(layer.id)}
     >
-      <div className="tl-header-top">
-        <input
-          type="checkbox"
-          checked={included}
-          disabled={!roleLayer}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(e) => setTrackIncluded(layer.id, e.target.checked)}
-          title={
-            !roleLayer
-              ? 'The video is always included in the export'
-              : included
-                ? 'Included in the export (untick to leave it out)'
-                : 'Left out of the export (tick to include it)'
-          }
-          aria-label="Include in export"
-        />
-        <span className="tl-track-label">{label}</span>
-        <span className="tl-icon">{icon}</span>
-        <span className="tl-name" title={layer.name}>
-          {layer.name}
-        </span>
-        {roleLayer?.language && (
-          <span className="track-lang">{roleLayer.language}</span>
-        )}
-        {silentAudio && (
-          <span
-            className="tl-silent-badge"
-            title={`Browsers can't play this video's own audio (${silentAudio.codec}), so it stays muted. Its audio tracks are converted and shown as separate tracks.`}
-          >
-            🔇 {silentAudio.codec}
-          </span>
-        )}
+      <div className="tl-move" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
-          className={`tl-preview-chip ${layer.visible ? 'on' : ''}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            setTrackEnabled(layer.id, !layer.visible);
-          }}
-          title={
-            layer.visible
-              ? 'Shown in the preview (click to hide)'
-              : 'Click to preview this track'
-          }
+          disabled={first}
+          onClick={() => moveTrack(layer.id, -1)}
+          title="Move up"
+          aria-label="Move track up"
         >
-          {layer.visible ? '● Previewing' : 'Preview'}
+          ▲
+        </button>
+        <button
+          type="button"
+          disabled={last}
+          onClick={() => moveTrack(layer.id, 1)}
+          title="Move down"
+          aria-label="Move track down"
+        >
+          ▼
         </button>
       </div>
+      <div className="tl-header-main">
+        <div className="tl-header-top">
+          <input
+            type="checkbox"
+            checked={included}
+            disabled={!roleLayer}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => setTrackIncluded(layer.id, e.target.checked)}
+            title={
+              !roleLayer
+                ? 'The video is always included in the export'
+                : included
+                  ? 'Included in the export (untick to leave it out)'
+                  : 'Left out of the export (tick to include it)'
+            }
+            aria-label="Include in export"
+          />
+          <span className="tl-track-label">{label}</span>
+          <span className="tl-icon">{icon}</span>
+          <span className="tl-name" title={layer.name}>
+            {layer.name}
+          </span>
+          {roleLayer?.language && (
+            <span className="track-lang">{roleLayer.language}</span>
+          )}
+          {silentAudio && (
+            <span
+              className="tl-silent-badge"
+              title={`Browsers can't play this video's own audio (${silentAudio.codec}), so it stays muted. Its audio tracks are converted and shown as separate tracks.`}
+            >
+              🔇 {silentAudio.codec}
+            </span>
+          )}
+          <button
+            type="button"
+            className={`tl-preview-chip ${layer.visible ? 'on' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setTrackEnabled(layer.id, !layer.visible);
+            }}
+            title={
+              layer.visible
+                ? 'Shown in the preview (click to hide)'
+                : 'Click to preview this track'
+            }
+          >
+            {layer.visible ? '● Previewing' : 'Preview'}
+          </button>
+        </div>
 
-      <div className="tl-header-controls" onClick={(e) => e.stopPropagation()}>
-        {status && roleLayer?.embeddedSource && embeddedTrack ? (
-          // Still being prepared for the preview: its timing can be set meanwhile
-          <>
-            <EmbeddedTrackAction
-              assetId={roleLayer.embeddedSource.assetId}
-              track={embeddedTrack}
-            />
-            <OffsetInput
-              offset={layer.offset ?? 0}
-              onChange={(s) => setTrackOffset(layer.id, s)}
-            />
-          </>
-        ) : (
-          <TrackControls layer={layer} media={media} roleLayer={roleLayer} />
-        )}
+        <div
+          className="tl-header-controls"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {layerIndex !== undefined && (
+            <span
+              className="tl-layer-badge"
+              title={
+                layer.type === 'video'
+                  ? 'Stacking order: layer 0 is drawn on top'
+                  : 'Concurrent tracks play together; the layer is their order'
+              }
+            >
+              Layer {layerIndex}
+            </span>
+          )}
+          {status && roleLayer?.embeddedSource && embeddedTrack ? (
+            // Still being prepared for the preview: its timing can be set meanwhile
+            <>
+              <EmbeddedTrackAction
+                assetId={roleLayer.embeddedSource.assetId}
+                track={embeddedTrack}
+              />
+              <OffsetInput
+                offset={layer.offset ?? 0}
+                onChange={(s) => setTrackOffset(layer.id, s)}
+              />
+            </>
+          ) : (
+            <TrackControls layer={layer} media={media} roleLayer={roleLayer} />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -293,8 +349,8 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
   compositionDuration,
   cuesByAssetId,
 }) => {
-  const audioInputRef = useRef<HTMLInputElement>(null);
-  const subInputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const { importFiles, busy, error, clearError } = useImportFiles();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -302,25 +358,20 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
   const layers = useProjectStore((s) => s.project.layers);
   const assets = useProjectStore((s) => s.project.assets);
   const selectedLayerId = useProjectStore((s) => s.selectedLayerId);
-  const importMediaFile = useProjectStore((s) => s.importMediaFile);
   const selectLayer = useProjectStore((s) => s.selectLayer);
   const setTrackOffset = useProjectStore((s) => s.setTrackOffset);
 
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [frozenRange, setFrozenRange] = useState<TimeSpan | null>(null);
   const [dragInfo, setDragInfo] = useState<DragInfo | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
-  // Media tracks first, then subtitle tracks
+  // Sections: video, then audio, then subtitles; each keeps the layer order
   const tracks = useMemo<Track[]>(
     () => [
-      ...layers.filter(
-        (l): l is VideoLayer | AudioLayer =>
-          l.type === 'video' || l.type === 'audio'
-      ),
+      ...layers.filter((l): l is VideoLayer => l.type === 'video'),
+      ...layers.filter((l): l is AudioLayer => l.type === 'audio'),
       ...layers.filter((l): l is CaptionLayer => l.type === 'caption'),
     ],
     [layers]
@@ -328,15 +379,31 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
 
   const embeddedJobs = useProjectStore((s) => s.embeddedJobs);
 
-  // Rows in a fixed order: media tracks, then subtitle tracks. Tracks are never
-  // removed, so rows and their labels stay put.
+  // Rows: a heading per section, then its tracks. Tracks are never removed, so rows
+  // only move when the user moves them.
   const rows = useMemo<Row[]>(() => {
-    const counters = { video: 0, audio: 0, caption: 0 };
     const prefix = { video: 'V', audio: 'A', caption: 'S' };
-    return tracks.map((layer) => {
-      counters[layer.type] += 1;
-      return { layer, label: `${prefix[layer.type]}${counters[layer.type]}` };
-    });
+    const result: Row[] = [];
+    for (const section of ['video', 'audio', 'caption'] as const) {
+      const inSection = tracks.filter((l) => l.type === section);
+      if (inSection.length === 0) continue;
+      result.push({ kind: 'section', section, count: inSection.length });
+      let concurrent = 0;
+      inSection.forEach((layer, i) => {
+        // Videos always stack; audio/subtitles only when set to play together
+        const stacked =
+          layer.type === 'video' || layer.trackRole === 'concurrent';
+        result.push({
+          kind: 'track',
+          layer,
+          label: `${prefix[section]}${i + 1}`,
+          layerIndex: stacked ? concurrent++ : undefined,
+          first: i === 0,
+          last: i === inSection.length - 1,
+        });
+      });
+    }
+    return result;
   }, [tracks]);
 
   const cuesForLayer = useCallback(
@@ -524,43 +591,6 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
     setTrackOffset(layer.id, (layer.offset ?? 0) + direction * step);
   };
 
-  /* ---------------- file import ---------------- */
-  const handleFiles = async (
-    files: FileList | null,
-    expected: 'audio' | 'subtitle',
-    input: HTMLInputElement | null
-  ) => {
-    if (!files || files.length === 0) return;
-    setError(null);
-    setBusy(true);
-    const rejected: string[] = [];
-    try {
-      for (const file of Array.from(files)) {
-        let type;
-        try {
-          type = detectAssetType(file);
-        } catch {
-          type = undefined;
-        }
-        if (type !== expected) {
-          rejected.push(file.name);
-          continue;
-        }
-        await importMediaFile(file);
-      }
-      if (rejected.length > 0) {
-        setError(
-          `Skipped unsupported ${expected} file(s): ${rejected.join(', ')}`
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import track.');
-    } finally {
-      setBusy(false);
-      if (input) input.value = '';
-    }
-  };
-
   /* ---------------- render ---------------- */
   const compositionEndX = toX(compositionDuration);
   const zeroX = toX(0);
@@ -571,24 +601,16 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
         <h4>Timeline</h4>
         <div className="track-manager-actions">
           <input
-            ref={audioInputRef}
+            ref={importInputRef}
             type="file"
             multiple
-            accept=".mp3,.wav,.ogg,.m4a,.aac,.flac,audio/*"
+            accept={IMPORT_ACCEPT}
             style={{ display: 'none' }}
-            onChange={(e) =>
-              handleFiles(e.target.files, 'audio', audioInputRef.current)
-            }
-          />
-          <input
-            ref={subInputRef}
-            type="file"
-            multiple
-            accept=".srt,.vtt,.ass,.ssa,.lrc,.sub"
-            style={{ display: 'none' }}
-            onChange={(e) =>
-              handleFiles(e.target.files, 'subtitle', subInputRef.current)
-            }
+            onChange={async (e) => {
+              const input = e.currentTarget;
+              await importFiles(input.files);
+              input.value = '';
+            }}
           />
           <label className="tl-zoom" title="Zoom timeline">
             <span>Zoom</span>
@@ -604,19 +626,12 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
           </label>
           <button
             type="button"
-            className="preset-chip"
+            className="btn-import"
             disabled={busy}
-            onClick={() => audioInputRef.current?.click()}
+            onClick={() => importInputRef.current?.click()}
+            title="Add video, audio or subtitle files: each becomes a track at the bottom of its section"
           >
-            + Add Audio Track
-          </button>
-          <button
-            type="button"
-            className="preset-chip"
-            disabled={busy}
-            onClick={() => subInputRef.current?.click()}
-          >
-            + Add Subtitle Track
+            {busy ? 'Importing…' : '＋ Import'}
           </button>
         </div>
       </div>
@@ -624,7 +639,7 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
       {error && (
         <div className="workflow-error">
           <span>⚠️ {error}</span>
-          <button onClick={() => setError(null)}>✕</button>
+          <button onClick={clearError}>✕</button>
         </div>
       )}
 
@@ -632,14 +647,26 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
         {/* Left column: track controls */}
         <div className="tl-headers">
           <div className="tl-corner">Tracks ({tracks.length})</div>
-          {rows.map((row) => (
-            <TrackHeader
-              key={row.layer.id}
-              layer={row.layer}
-              label={row.label}
-              selected={row.layer.id === selectedLayerId}
-            />
-          ))}
+          {rows.map((row) =>
+            row.kind === 'section' ? (
+              <div
+                key={row.section}
+                className={`tl-section type-${row.section}`}
+              >
+                {SECTION_TITLES[row.section]} <span>{row.count}</span>
+              </div>
+            ) : (
+              <TrackHeader
+                key={row.layer.id}
+                layer={row.layer}
+                label={row.label}
+                selected={row.layer.id === selectedLayerId}
+                layerIndex={row.layerIndex}
+                first={row.first}
+                last={row.last}
+              />
+            )
+          )}
         </div>
 
         {/* Right column: ruler + lanes */}
@@ -679,6 +706,9 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
             </div>
 
             {rows.map((row) => {
+              if (row.kind === 'section') {
+                return <div key={row.section} className="tl-section-lane" />;
+              }
               const layer = row.layer;
               const span = spans.get(layer.id)!;
               const selected = layer.id === selectedLayerId;
@@ -760,7 +790,7 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
 
             {tracks.length === 0 && (
               <div className="tl-empty">
-                Add an audio or subtitle track to get started.
+                Import a video, audio or subtitle file to get started.
               </div>
             )}
 

@@ -161,3 +161,60 @@ describe('Milestone 4: multi-track management', () => {
     expect(project.layers[1]).toMatchObject({ offset: 0, trackRole: 'alternative' });
   });
 });
+
+describe('Track order and imports', () => {
+  beforeEach(() => {
+    useProjectStore.getState().resetProject();
+    assetRegistry.revokeAll();
+    let n = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:url-${++n}`);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  const names = () => useProjectStore.getState().project.layers.map((l) => l.name);
+
+  it('moves a track within its section only', async () => {
+    const store = useProjectStore.getState();
+    store.addLayer(
+      LayerSchema.parse({
+        id: 'v1', name: 'V1', type: 'video', assetId: 'a', startTime: 0, endTime: 10, zIndex: 0,
+      })
+    );
+    await store.importMediaFile(srtFile('one.srt'));
+    store.addLayer(
+      LayerSchema.parse({
+        id: 'v2', name: 'V2', type: 'video', assetId: 'b', startTime: 0, endTime: 10, zIndex: 0,
+      })
+    );
+    await store.importMediaFile(srtFile('two.srt'));
+    const [one, two] = captionLayers();
+    expect(names()).toEqual(['V1', one.name, 'V2', two.name]);
+
+    // Down: swaps with the next track of the same section, skipping other sections
+    store.moveTrack('v1', 1);
+    expect(names()).toEqual(['V2', one.name, 'V1', two.name]);
+    // Already last in its section: no change
+    store.moveTrack('v1', 1);
+    expect(names()).toEqual(['V2', one.name, 'V1', two.name]);
+    store.moveTrack(two.id, -1);
+    expect(names()).toEqual(['V2', two.name, 'V1', one.name]);
+  });
+});
+
+describe('Subtitle-only projects', () => {
+  it('last as long as the shown subtitles', async () => {
+    const { computeCompositionDuration } = await import('../src/engine/timeline/trackOffset');
+    const project = validateProject({
+      ...useProjectStore.getState().project,
+      layers: [
+        LayerSchema.parse({
+          id: 'c', name: 'Subs', type: 'caption', subtitleAssetId: 's', startTime: 0, endTime: 10,
+          zIndex: 0, visible: true, offset: 2,
+        }),
+      ],
+    });
+    expect(computeCompositionDuration(project, { s: 30 })).toBe(33); // offset + last cue + 1s
+  });
+});

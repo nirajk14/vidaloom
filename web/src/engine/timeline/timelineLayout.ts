@@ -37,8 +37,14 @@ export function getTrackSpan(layer: Layer, input: TrackSpanInput): TimeSpan {
   }
 
   if (layer.type === 'caption') {
-    const lastEnd = (input.cues ?? []).reduce((max, cue) => Math.max(max, cue.end), 0);
-    return { start: offset, end: offset + (lastEnd > 0 ? lastEnd : input.compositionDuration) };
+    const lastEnd = (input.cues ?? []).reduce(
+      (max, cue) => Math.max(max, cue.end),
+      0
+    );
+    return {
+      start: offset,
+      end: offset + (lastEnd > 0 ? lastEnd : input.compositionDuration),
+    };
   }
 
   return { start: 0, end: input.compositionDuration };
@@ -48,7 +54,10 @@ export function getTrackSpan(layer: Layer, input: TrackSpanInput): TimeSpan {
  * Visible time range of the timeline: always covers the composition, and
  * extends left/right to show tracks pushed before 0 or past the end.
  */
-export function computeTimelineRange(spans: TimeSpan[], compositionDuration: number): TimeSpan {
+export function computeTimelineRange(
+  spans: TimeSpan[],
+  compositionDuration: number
+): TimeSpan {
   let start = 0;
   let end = Math.max(1, compositionDuration);
   for (const span of spans) {
@@ -94,12 +103,17 @@ export function snapOffset(
   return best;
 }
 
-const TICK_STEPS = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+const TICK_STEPS = [
+  0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600,
+];
 
 /**
  * Picks a ruler tick interval so labels are at least `minPixels` apart.
  */
-export function chooseTickStep(pixelsPerSecond: number, minPixels = 70): number {
+export function chooseTickStep(
+  pixelsPerSecond: number,
+  minPixels = 70
+): number {
   for (const step of TICK_STEPS) {
     if (step * pixelsPerSecond >= minPixels) return step;
   }
@@ -128,7 +142,9 @@ export function formatTimelineLabel(seconds: number, step: number): string {
   const mins = Math.floor(abs / 60);
   const secs = abs - mins * 60;
   const decimals = step < 0.1 ? 2 : step < 1 ? 1 : 0;
-  const secStr = secs.toFixed(decimals).padStart(decimals > 0 ? decimals + 3 : 2, '0');
+  const secStr = secs
+    .toFixed(decimals)
+    .padStart(decimals > 0 ? decimals + 3 : 2, '0');
   return `${sign}${mins}:${secStr}`;
 }
 
@@ -136,7 +152,10 @@ export function formatTimelineLabel(seconds: number, step: number): string {
  * Merges cue spans closer than `minGapSeconds` so a long subtitle track renders
  * as a handful of blocks instead of thousands of 1px slivers.
  */
-export function mergeSpansForDisplay(spans: TimeSpan[], minGapSeconds: number): TimeSpan[] {
+export function mergeSpansForDisplay(
+  spans: TimeSpan[],
+  minGapSeconds: number
+): TimeSpan[] {
   const sorted = [...spans].sort((a, b) => a.start - b.start);
   const merged: TimeSpan[] = [];
   for (const span of sorted) {

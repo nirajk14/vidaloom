@@ -1639,7 +1639,7 @@
 /* Grid: fixed header column + scrolling lanes */
 .tl-grid {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 360px 1fr;
   border: 1px solid #282a3c;
   border-radius: 6px;
   overflow: hidden;
@@ -1666,13 +1666,21 @@
 .tl-header {
   height: var(--tl-row-h);
   box-sizing: border-box;
-  padding: 0.4rem 0.6rem;
+  padding: 0.4rem 0.6rem 0.4rem 0.2rem;
   border-bottom: 1px solid #1e2030;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+
+.tl-header-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 0.35rem;
-  cursor: pointer;
 }
 
 .tl-header.selected {
@@ -2514,4 +2522,121 @@
 .export-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+/* ---- Timeline sections, reordering, layers ------------------------------ */
+.tl-section,
+.tl-section-lane {
+  height: var(--tl-section-h, 24px);
+  box-sizing: border-box;
+  margin-top: 10px;
+  border-top: 1px solid #2c2f44;
+  border-bottom: 1px solid #1e2030;
+  background: #11121b;
+}
+
+.tl-section {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.7rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+}
+
+.tl-section::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--tl-audio);
+}
+
+.tl-section.type-video::before { background: var(--tl-video); }
+.tl-section.type-caption::before { background: var(--tl-caption); }
+
+.tl-section span {
+  font-weight: 500;
+  color: #71717a;
+  letter-spacing: 0;
+}
+
+.tl-move {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tl-move button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  font-size: 0.5rem;
+  line-height: 1;
+  color: #a1a1aa;
+  background: #1a1b27;
+  border: 1px solid #2f3246;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.tl-move button:hover:not(:disabled) {
+  color: #f4f4f5;
+  border-color: #52525b;
+}
+
+.tl-move button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.tl-layer-badge {
+  flex-shrink: 0;
+  font-size: 0.62rem;
+  color: #c4b5fd;
+  border: 1px solid #4c1d95;
+  background: rgba(76, 29, 149, 0.2);
+  border-radius: 3px;
+  padding: 0 0.3rem;
+  white-space: nowrap;
+}
+
+.btn-import {
+  background: #4f46e5;
+  color: #fff;
+  border: 1px solid #4338ca;
+  border-radius: 6px;
+  padding: 0.35rem 0.8rem;
+  font-weight: 600;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.btn-import:hover:not(:disabled) {
+  background: #4338ca;
+}
+
+.btn-import:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* ---- Start screen ------------------------------------------------------ */
+.start-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.start-dropzone {
+  min-height: 320px;
+}
+
+.section-panel.drop-target {
+  outline: 2px dashed #6366f1;
+  outline-offset: -6px;
 }
