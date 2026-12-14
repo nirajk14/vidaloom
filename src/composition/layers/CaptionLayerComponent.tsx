@@ -1,7 +1,7 @@
 import React from 'react';
 import { CaptionCue } from '../../types/caption';
 import { CaptionStyle, CaptionLayer } from '../../types/project';
-import { findActiveCues } from '../../engine/subtitles/srtParser';
+import { findActiveCuesWithOffset } from '../../engine/timeline/trackOffset';
 import { applyOpacityToColor } from '../../utils/colorUtils';
 
 interface CaptionLayerProps {
@@ -25,7 +25,7 @@ export const CaptionLayerComponent: React.FC<CaptionLayerProps> = ({
     return null;
   }
 
-  const activeCues = findActiveCues(cues, currentTimeInSeconds);
+  const activeCues = findActiveCuesWithOffset(cues, currentTimeInSeconds, layer.offset ?? 0);
   if (activeCues.length === 0) {
     return null;
   }

@@ -3,6 +3,28 @@ import { z } from 'zod';
 export const AssetTypeSchema = z.enum(['video', 'audio', 'subtitle']);
 export type AssetType = z.infer<typeof AssetTypeSchema>;
 
+export const EmbeddedTrackKindSchema = z.enum(['video', 'audio', 'subtitle']);
+export type EmbeddedTrackKind = z.infer<typeof EmbeddedTrackKindSchema>;
+
+/** A stream found inside a media container (e.g. one of several audio languages in an MKV). */
+export const EmbeddedTrackSchema = z.object({
+  /** Unique within the parent asset, e.g. "audio-3". */
+  key: z.string(),
+  kind: EmbeddedTrackKindSchema,
+  /** Container track id/number. */
+  trackId: z.number(),
+  codec: z.string(),
+  languageCode: z.string().optional(),
+  language: z.string().optional(),
+  name: z.string().optional(),
+  isDefault: z.boolean().default(false),
+  isForced: z.boolean().optional(),
+  /** Whether it can be turned into its own track in this browser. */
+  extractable: z.boolean(),
+  reason: z.string().optional(),
+});
+export type EmbeddedTrack = z.infer<typeof EmbeddedTrackSchema>;
+
 export const AssetSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -15,12 +37,21 @@ export const AssetSchema = z.object({
   subtitleContent: z.string().optional(), // Raw text content for subtitle files
   subtitleFormat: z.enum(['srt', 'vtt', 'ass', 'ssa', 'lrc', 'sub']).optional(),
   subtitleCueCount: z.number().int().nonnegative().optional(),
+  /** Streams inside this media file (video containers). */
+  embeddedTracks: z.array(EmbeddedTrackSchema).optional(),
+  /** Set when this asset was extracted from a stream of another asset. */
+  embeddedFrom: z
+    .object({ assetId: z.string(), trackKey: z.string() })
+    .optional(),
   createdAt: z.number(),
 });
 export type Asset = z.infer<typeof AssetSchema>;
 
 export const LayerTypeSchema = z.enum(['video', 'audio', 'caption', 'visualizer']);
 export type LayerType = z.infer<typeof LayerTypeSchema>;
+
+export const TrackRoleSchema = z.enum(['concurrent', 'alternative']);
+export type TrackRole = z.infer<typeof TrackRoleSchema>;
 
 export const NormalizedRectSchema = z.object({
   x: z.number().min(0).max(1),
@@ -46,7 +77,9 @@ export const VideoLayerSchema = BaseLayerSchema.extend({
   type: z.literal('video'),
   assetId: z.string().min(1),
   sourceStartTime: z.number().nonnegative().default(0), // offset in source asset in seconds
+  offset: z.number().default(0), // timeline offset in seconds
   volume: z.number().min(0).max(1).default(1),
+  muted: z.boolean().default(false),
   playbackRate: z.number().positive().default(1),
 });
 export type VideoLayer = z.infer<typeof VideoLayerSchema>;
@@ -55,8 +88,12 @@ export const AudioLayerSchema = BaseLayerSchema.extend({
   type: z.literal('audio'),
   assetId: z.string().min(1),
   sourceStartTime: z.number().nonnegative().default(0),
+  offset: z.number().default(0), // timeline offset in seconds (+ delays, - advances)
   volume: z.number().min(0).max(1).default(1),
+  muted: z.boolean().default(false),
   playbackRate: z.number().positive().default(1),
+  trackRole: TrackRoleSchema.default('concurrent'),
+  language: z.string().optional(),
 });
 export type AudioLayer = z.infer<typeof AudioLayerSchema>;
 
@@ -76,6 +113,9 @@ export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 export const CaptionLayerSchema = BaseLayerSchema.extend({
   type: z.literal('caption'),
   subtitleAssetId: z.string().optional(),
+  offset: z.number().default(0), // timing offset in seconds (+ delays, - advances)
+  trackRole: TrackRoleSchema.default('alternative'),
+  language: z.string().optional(),
   style: CaptionStyleSchema.default({}),
 });
 export type CaptionLayer = z.infer<typeof CaptionLayerSchema>;

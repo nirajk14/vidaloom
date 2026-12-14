@@ -1,6 +1,6 @@
 import React from 'react';
 import { useCurrentFrame, useVideoConfig } from 'remotion';
-import { CompositionProject, CaptionStyle, VideoLayer, AudioLayer, CaptionLayer } from '../types/project';
+import { CompositionProject } from '../types/project';
 import { CaptionCue } from '../types/caption';
 import { BackgroundLayerComponent } from './layers/BackgroundLayerComponent';
 import { VideoLayerComponent } from './layers/VideoLayerComponent';
@@ -10,20 +10,21 @@ import { CaptionLayerComponent } from './layers/CaptionLayerComponent';
 export interface MainCompositionProps extends Record<string, unknown> {
   project: CompositionProject;
   assetUrls: Record<string, string>;
-  cues: CaptionCue[];
-  captionStyleOverride?: CaptionStyle;
+  /** Parsed cues keyed by subtitle asset id. */
+  cuesByAssetId: Record<string, CaptionCue[]>;
 }
 
 export const MainComposition: React.FC<MainCompositionProps> = ({
   project,
   assetUrls,
-  cues,
-  captionStyleOverride,
+  cuesByAssetId,
 }) => {
   const frame = useCurrentFrame();
   const { fps, width, height } = useVideoConfig();
 
   const currentTimeInSeconds = frame / fps;
+
+  const assetDurations = new Map(project.assets.map((a) => [a.id, a.duration]));
 
   // Check if a visible video layer is present with a valid asset URL
   const hasVideoLayer = project.layers.some(
@@ -43,7 +44,6 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
         overflow: 'hidden',
       }}
     >
-      {/* 1. Base Background layer (when no video is present or behind video) */}
       {!hasVideoLayer && (
         <BackgroundLayerComponent
           backgroundColor={project.settings.backgroundColor}
@@ -52,87 +52,54 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
         />
       )}
 
-      {/* 2. Composition Layers */}
       {sortedLayers.map((layer) => {
         if (!layer.visible) return null;
 
-        // Video Layer
         if (layer.type === 'video') {
-          const videoLayer = layer as VideoLayer;
-          const url = assetUrls[videoLayer.assetId];
+          const url = assetUrls[layer.assetId];
           if (!url) return null;
-
           return (
             <VideoLayerComponent
               key={layer.id}
-              layer={videoLayer}
+              layer={layer}
               src={url}
               compositionWidth={width}
               compositionHeight={height}
+              sourceDurationSeconds={assetDurations.get(layer.assetId)}
             />
           );
         }
 
-        // Audio Layer
         if (layer.type === 'audio') {
-          const audioLayer = layer as AudioLayer;
-          const url = assetUrls[audioLayer.assetId];
+          const url = assetUrls[layer.assetId];
           if (!url) return null;
-
-          return <AudioLayerComponent key={layer.id} layer={audioLayer} src={url} />;
+          return (
+            <AudioLayerComponent
+              key={layer.id}
+              layer={layer}
+              src={url}
+              sourceDurationSeconds={assetDurations.get(layer.assetId)}
+            />
+          );
         }
 
-        // Caption Layer
         if (layer.type === 'caption') {
-          const captionLayer = layer as CaptionLayer;
+          const cues = layer.subtitleAssetId ? cuesByAssetId[layer.subtitleAssetId] : undefined;
+          if (!cues || cues.length === 0) return null;
           return (
             <CaptionLayerComponent
               key={layer.id}
-              layer={captionLayer}
+              layer={layer}
               cues={cues}
               currentTimeInSeconds={currentTimeInSeconds}
               compositionWidth={width}
               compositionHeight={height}
-              styleOverride={captionStyleOverride}
             />
           );
         }
 
         return null;
       })}
-
-      {/* Fallback Caption Overlay if cues exist but no caption layer was explicitly added */}
-      {cues.length > 0 && !project.layers.some((l) => l.type === 'caption') && (
-        <CaptionLayerComponent
-          layer={{
-            id: 'fallback-captions',
-            name: 'Subtitles',
-            type: 'caption',
-            startTime: 0,
-            endTime: project.settings.duration,
-            zIndex: 99,
-            opacity: 1,
-            visible: true,
-            transform: { x: 0.05, y: 0.78, width: 0.9, height: 0.15 },
-            style: {
-              fontSize: 28,
-              fontFamily: 'sans-serif',
-              textColor: 'rgba(255, 255, 255, 1)',
-              textOpacity: 1,
-              backgroundColor: 'rgba(8, 8, 8, 0.75)',
-              backgroundOpacity: 0.75,
-              textAlign: 'center',
-              padding: '4px 8px',
-              borderRadius: 4,
-            },
-          }}
-          cues={cues}
-          currentTimeInSeconds={currentTimeInSeconds}
-          compositionWidth={width}
-          compositionHeight={height}
-          styleOverride={captionStyleOverride}
-        />
-      )}
     </div>
   );
 };

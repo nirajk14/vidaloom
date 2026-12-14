@@ -1,9 +1,11 @@
-import { Input, ALL_FORMATS, BlobSource } from 'mediabunny';
+import { embeddedTrackTitle, probeEmbeddedTracks } from './embeddedTracks';
 
 export interface MediaSubtitleCheckResult {
   hasSubtitles: boolean;
   trackCount: number;
   trackNames: string[];
+  /** Number of embedded audio streams (e.g. 2 for dual audio). */
+  audioTrackCount?: number;
   mediaType: 'video' | 'audio';
 }
 
@@ -28,32 +30,18 @@ export async function checkMediaSubtitles(file: File): Promise<MediaSubtitleChec
     };
   }
 
-  // 1. Try demuxing container tracks with Mediabunny (for video)
-  try {
-    const input = new Input({
-      source: new BlobSource(file),
-      formats: ALL_FORMATS,
-    });
-
-    const tracks = await input.getTracks();
-    const subtitleTracks = tracks.filter((t) => !t.isVideoTrack() && !t.isAudioTrack());
-
-    if (subtitleTracks.length > 0) {
-      const trackNames: string[] = [];
-      for (const t of subtitleTracks) {
-        const trackName = (await t.getName()) || `Track #${t.number ?? t.id}`;
-        trackNames.push(trackName);
-      }
-
-      return {
-        hasSubtitles: true,
-        trackCount: subtitleTracks.length,
-        trackNames,
-        mediaType: 'video',
-      };
-    }
-  } catch {
-    // If container format parsing fails or has no container header, continue to browser fallback
+  // 1. Container streams: Mediabunny for audio/video, Matroska reader for subtitles
+  const embedded = await probeEmbeddedTracks(file);
+  const subtitleTracks = embedded.filter((t) => t.kind === 'subtitle');
+  const audioTracks = embedded.filter((t) => t.kind === 'audio');
+  if (subtitleTracks.length > 0) {
+    return {
+      hasSubtitles: true,
+      trackCount: subtitleTracks.length,
+      trackNames: subtitleTracks.map((t) => `${embeddedTrackTitle(t)} (${t.codec})`),
+      audioTrackCount: audioTracks.length,
+      mediaType: 'video',
+    };
   }
 
   // 2. Browser HTMLVideoElement textTracks check
@@ -98,6 +86,7 @@ export async function checkMediaSubtitles(file: File): Promise<MediaSubtitleChec
           hasSubtitles: true,
           trackCount: 1,
           trackNames: ['Embedded Text Track'],
+          audioTrackCount: audioTracks.length,
           mediaType: 'video',
         };
       }
@@ -110,6 +99,7 @@ export async function checkMediaSubtitles(file: File): Promise<MediaSubtitleChec
     hasSubtitles: false,
     trackCount: 0,
     trackNames: [],
+    audioTrackCount: audioTracks.length,
     mediaType: 'video',
   };
 }

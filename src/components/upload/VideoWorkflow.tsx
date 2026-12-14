@@ -217,8 +217,19 @@ export const VideoWorkflow: React.FC<VideoWorkflowProps> = ({ onProcess }) => {
               <div>
                 <strong>Embedded Subtitles Found:</strong>
                 <p>
-                  Found {subtitleCheckResult.trackCount} subtitle track(s):{' '}
-                  {subtitleCheckResult.trackNames.join(', ')}
+                  Found {subtitleCheckResult.trackCount} subtitle track(s)
+                  {(subtitleCheckResult.audioTrackCount ?? 0) > 1 &&
+                    ` and ${subtitleCheckResult.audioTrackCount} audio tracks`}
+                  :
+                </p>
+                <ul className="embedded-found-list">
+                  {subtitleCheckResult.trackNames.map((n, i) => (
+                    <li key={i}>{n}</li>
+                  ))}
+                </ul>
+                <p className="embedded-found-hint">
+                  Open the preview and turn on <strong>Show embedded tracks</strong> in the
+                  timeline to add any of them as a track.
                 </p>
               </div>
             </div>

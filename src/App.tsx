@@ -21,7 +21,7 @@ export function App() {
           <span className="logo-icon">🎬</span>
           <div>
             <h1>VidaLoom</h1>
-            <span className="milestone-badge">Milestone 3: Remotion Preview Player</span>
+            <span className="milestone-badge">Milestone 4: Multi-track Audio &amp; Subtitles</span>
           </div>
         </div>
 

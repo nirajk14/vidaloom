@@ -69,6 +69,8 @@ describe('Milestone 3: Remotion Composition & Timing Synchronization', () => {
       visible: true,
       volume: 1,
       playbackRate: 1,
+      offset: 0,
+      muted: false,
       sourceStartTime: 0,
       transform: { x: 0, y: 0, width: 1, height: 1 },
     };
@@ -85,6 +87,9 @@ describe('Milestone 3: Remotion Composition & Timing Synchronization', () => {
       visible: true,
       volume: 0.8,
       playbackRate: 1,
+      offset: 0,
+      muted: false,
+      trackRole: 'concurrent',
       sourceStartTime: 0,
       transform: { x: 0, y: 0, width: 1, height: 1 },
     };
@@ -94,6 +99,8 @@ describe('Milestone 3: Remotion Composition & Timing Synchronization', () => {
       name: 'Captions',
       type: 'caption',
       subtitleAssetId: 'asset-sub-1',
+      offset: 0,
+      trackRole: 'alternative',
       startTime: 0,
       endTime: 10,
       zIndex: 2,

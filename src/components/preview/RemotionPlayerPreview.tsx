@@ -5,8 +5,10 @@ import { assetRegistry } from '../../engine/media/assetRegistry';
 import { CaptionCue } from '../../types/caption';
 import { CaptionStyle, CaptionLayer } from '../../types/project';
 import { parseSubtitles, formatPlayerTime } from '../../engine/subtitles/srtParser';
+import { computeCompositionDuration, shiftCues } from '../../engine/timeline/trackOffset';
 import { MainComposition, MainCompositionProps } from '../../composition/MainComposition';
 import { CaptionStyleControls } from './CaptionStyleControls';
+import { TrackManager } from './TrackManager';
 
 interface RemotionPlayerPreviewProps {
   onBackToSetup: () => void;
@@ -28,12 +30,19 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
   const updateSettings = useProjectStore((s) => s.updateSettings);
   const updateLayer = useProjectStore((s) => s.updateLayer);
 
-  // Primary media asset and subtitle asset
-  const mediaAsset = project.assets.find((a) => a.type === 'video' || a.type === 'audio');
-  const subtitleAsset = project.assets.find((a) => a.type === 'subtitle');
+  const selectedLayerId = useProjectStore((s) => s.selectedLayerId);
 
-  // Find caption layer
-  const captionLayer = project.layers.find((l): l is CaptionLayer => l.type === 'caption');
+  const mediaTrackCount = project.layers.filter(
+    (l) => (l.type === 'video' || l.type === 'audio') && l.visible
+  ).length;
+
+  // Caption layer whose style and cues are being edited: the selected one,
+  // otherwise the first enabled caption track, otherwise any caption track.
+  const captionLayers = project.layers.filter((l): l is CaptionLayer => l.type === 'caption');
+  const activeCaptionLayer =
+    captionLayers.find((l) => l.id === selectedLayerId) ??
+    captionLayers.find((l) => l.visible) ??
+    captionLayers[0];
 
   // Map of asset IDs to ObjectURLs from the asset registry
   const assetUrls = useMemo(() => {
@@ -47,49 +56,36 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
     return urls;
   }, [project.assets]);
 
-  // Parse subtitle cues
-  const [cues, setCues] = useState<CaptionCue[]>([]);
-  useEffect(() => {
-    if (subtitleAsset?.subtitleContent) {
-      const parsed = parseSubtitles(
-        subtitleAsset.subtitleContent,
-        subtitleAsset.subtitleFormat
-      );
-      setCues(parsed);
-    } else {
-      setCues([]);
+  // Parse cues for every subtitle asset
+  const cuesByAssetId = useMemo(() => {
+    const result: Record<string, CaptionCue[]> = {};
+    for (const asset of project.assets) {
+      if (asset.type === 'subtitle' && asset.subtitleContent) {
+        result[asset.id] = parseSubtitles(asset.subtitleContent, asset.subtitleFormat);
+      }
     }
-  }, [subtitleAsset?.subtitleContent, subtitleAsset?.subtitleFormat]);
+    return result;
+  }, [project.assets]);
 
-  // Caption styling state
-  const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(() => ({
-    fontSize: captionLayer?.style?.fontSize ?? 28,
-    fontFamily: captionLayer?.style?.fontFamily ?? 'sans-serif',
-    textColor: captionLayer?.style?.textColor ?? 'rgba(255, 255, 255, 1)',
-    textOpacity: captionLayer?.style?.textOpacity ?? 1,
-    backgroundColor: captionLayer?.style?.backgroundColor ?? 'rgba(8, 8, 8, 0.75)',
-    backgroundOpacity: captionLayer?.style?.backgroundOpacity ?? 0.75,
-    textAlign: captionLayer?.style?.textAlign ?? 'center',
-    padding: captionLayer?.style?.padding ?? '4px 8px',
-    borderRadius: captionLayer?.style?.borderRadius ?? 4,
-  }));
+  const activeCues = useMemo(() => {
+    if (!activeCaptionLayer?.subtitleAssetId) return [];
+    const cues = cuesByAssetId[activeCaptionLayer.subtitleAssetId] ?? [];
+    // Show cues in composition time so the list matches the player
+    return shiftCues(cues, activeCaptionLayer.offset ?? 0);
+  }, [activeCaptionLayer?.subtitleAssetId, activeCaptionLayer?.offset, cuesByAssetId]);
+
+  const totalCueCount = captionLayers
+    .filter((l) => l.visible && l.subtitleAssetId)
+    .reduce((n, l) => n + (cuesByAssetId[l.subtitleAssetId!]?.length ?? 0), 0);
 
   const handleStyleChange = (updates: Partial<CaptionStyle>) => {
-    setCaptionStyle((prev) => {
-      const next = { ...prev, ...updates };
-      if (captionLayer) {
-        updateLayer(captionLayer.id, { style: next });
-      }
-      return next;
-    });
+    if (!activeCaptionLayer) return;
+    updateLayer(activeCaptionLayer.id, { style: { ...activeCaptionLayer.style, ...updates } });
   };
 
-  // Video config calculations
+  // Video config calculations: long enough for every enabled track incl. offsets
   const fps = project.settings.fps || 30;
-  const durationInSeconds = Math.max(
-    1,
-    mediaAsset?.duration ?? project.settings.duration ?? 10
-  );
+  const durationInSeconds = Math.max(1, computeCompositionDuration(project));
   const durationInFrames = Math.max(1, Math.round(durationInSeconds * fps));
 
   const [showCuesDrawer, setShowCuesDrawer] = useState(false);
@@ -114,7 +110,10 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
   }, []);
 
   const seekToCue = (startInSeconds: number) => {
-    const targetFrame = Math.round(startInSeconds * fps);
+    const targetFrame = Math.min(
+      durationInFrames - 1,
+      Math.max(0, Math.round(startInSeconds * fps))
+    );
     playerRef.current?.seekTo(targetFrame);
   };
 
@@ -125,10 +124,9 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
     () => ({
       project,
       assetUrls,
-      cues,
-      captionStyleOverride: captionStyle,
+      cuesByAssetId,
     }),
-    [project, assetUrls, cues, captionStyle]
+    [project, assetUrls, cuesByAssetId]
   );
 
   return (
@@ -141,10 +139,12 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
 
         <div className="preview-meta-info">
           <span className="meta-pill media-pill">
-            {mediaAsset ? `${mediaAsset.type === 'video' ? '🎬' : '🎵'} ${mediaAsset.name}` : 'Generated Canvas'}
+            {mediaTrackCount > 0
+              ? `🎵 ${mediaTrackCount} active media track${mediaTrackCount === 1 ? '' : 's'}`
+              : 'Generated Canvas'}
           </span>
           <span className="meta-pill sub-pill">
-            💬 {cues.length} Cues
+            💬 {totalCueCount} Cues
           </span>
           <span className="meta-pill res-pill">
             {project.settings.width}x{project.settings.height} • {fps} FPS
@@ -234,11 +234,13 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
       {showCuesDrawer && (
         <div className="cues-list-drawer">
           <div className="drawer-header">
-            <h5>Parsed Subtitle Cues ({cues.length})</h5>
-            <small>Click any cue to seek player</small>
+            <h5>
+              {activeCaptionLayer ? activeCaptionLayer.name : 'Subtitle Cues'} ({activeCues.length})
+            </h5>
+            <small>Times include the track offset • Click any cue to seek player</small>
           </div>
           <div className="cues-scroll-container">
-            {cues.map((cue) => {
+            {activeCues.map((cue) => {
               const isActive = currentSeconds >= cue.start && currentSeconds <= cue.end;
               return (
                 <div
@@ -257,11 +259,21 @@ export const RemotionPlayerPreview: React.FC<RemotionPlayerPreviewProps> = ({
         </div>
       )}
 
-      {/* Subtitle & CC Styling Controls */}
-      <CaptionStyleControls
-        style={captionStyle}
-        onChange={handleStyleChange}
+      {/* Multi-track audio & subtitle management */}
+      <TrackManager
+        playerRef={playerRef}
+        fps={fps}
+        compositionDuration={durationInFrames / fps}
+        cuesByAssetId={cuesByAssetId}
       />
+
+      {/* Subtitle & CC Styling Controls (applies to the active caption track) */}
+      {activeCaptionLayer && (
+        <>
+          <span className="strip-label">Caption style: {activeCaptionLayer.name}</span>
+          <CaptionStyleControls style={activeCaptionLayer.style} onChange={handleStyleChange} />
+        </>
+      )}
     </div>
   );
 };
