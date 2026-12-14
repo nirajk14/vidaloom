@@ -33,7 +33,7 @@ The installer:
 |------|--------------|
 | 1. Node.js | Checks for Node.js 20+ and npm. If missing, installs Node.js LTS with `winget` (Windows may ask for permission). |
 | 2. FFmpeg | Downloads a pinned FFmpeg build (with FFprobe) into `tools\ffmpeg`, checks its SHA-256 checksum, and keeps it separate from any other FFmpeg on your PC. If the download fails and FFmpeg is already installed on your system, that one is used. |
-| 3. App dependencies | Installs the exact package versions from `package-lock.json` (`npm ci`). |
+| 3. Web app dependencies | Installs the exact package versions from `web\package-lock.json` (`npm ci` in `web\`). |
 
 It's safe to run the installer again at any time. Steps that are already
 done are skipped. Run it again after updating VidaLoom (e.g. after
@@ -79,16 +79,31 @@ variables.
    - Select a bar and press **← / →** to move it one frame, **Shift** + arrow
      for one second, or type an exact offset in milliseconds.
    - Click or drag on the ruler to move the playhead.
-   - Turn tracks on/off, mute them, change volume, or remove them.
+   - The **tick** decides whether a track goes into the exported file.
+     Unticked tracks stay where they are, dimmed, and can be ticked again.
+   - **● Previewing** shows what you hear and see in the preview; click
+     **Preview** on another track to switch to it.
    - **Alternative** tracks (e.g. different dub languages) are mutually
      exclusive; **concurrent** tracks play together.
-3. **Show embedded tracks** lists the audio and subtitle streams stored
-   inside your video (e.g. English and Japanese audio, several subtitle
-   tracks). Click **+ Add track** to put one on the timeline.
+   - Every audio and subtitle stream inside your video (e.g. English and
+     Japanese audio, several subtitle tracks) is a track from the start.
+     Streams the browser can't play are converted for the preview in the
+     background (greyed out until ready).
+3. Click **⬇ Export**. VidaLoom copies the streams from your original files
+   into a new file in the same format, with your offsets applied and
+   unticked tracks left out. Nothing is re-encoded, so quality is unchanged
+   (only what a format can't hold is converted, e.g. subtitles in MP4).
+   Exports are saved in the `outputs` folder.
+
+The preview runs in your browser and is only a guide: the exported file is
+made from your original files and is usually better.
 
 ## Development
 
+The web app lives in `web/`; run npm commands there:
+
 ```bash
+cd web
 npm install          # or npm ci
 npm run dev          # dev server with hot reload
 npm start            # same launcher as start-webui.bat
@@ -100,15 +115,21 @@ npm run lint
 Project layout:
 
 ```text
-install-vidaloom.bat   installer (Node.js, FFmpeg, dependencies)
-start-webui.bat        launcher
-scripts/               launcher and install helpers
-src/                   React frontend
-  engine/              pure logic: project model, timeline, subtitles
-tests/                 Vitest tests
-tools/ffmpeg/          FFmpeg installed by the installer (not in git)
-.vidaloom/             built app and caches (not in git)
+install-vidaloom.bat   installer (Node.js, FFmpeg, web app dependencies)
+start-webui.bat        launcher for the web app
+scripts/               launcher and install helpers (shared)
+web/                   the web app (React + Vite)
+  src/                 React frontend
+    engine/            pure logic: project model, timeline, subtitles
+  tests/               Vitest tests
+  server/              local engine API (runs FFmpeg), mounted into Vite
+tools/ffmpeg/          FFmpeg installed by the installer (not in git, shared)
+.vidaloom/             built web app, caches and uploads (not in git)
+outputs/               exported files (not in git)
 ```
+
+Shared pieces (FFmpeg in `tools/`, the scripts) stay at the root, so a
+future desktop app can sit next to `web/` and use them too.
 
 ### Tech stack
 

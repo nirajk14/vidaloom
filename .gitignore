@@ -28,3 +28,6 @@ env/
 # VidaLoom local installs and runtime state
 tools/
 .vidaloom/
+
+# Exported files
+outputs/

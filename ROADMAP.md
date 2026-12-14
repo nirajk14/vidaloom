@@ -288,6 +288,12 @@ in the browser, for any file FFmpeg can read.
 
 The end of Phase 1.
 
+**Status (2026-12-14):** export plan builder, compatibility rules, the local
+engine API (inside the Vite dev/preview server) and the Export dialog are
+built. Files are sent once to the engine (`.vidaloom/uploads`, kept for a
+day) because browsers don't expose file paths; output goes to `outputs/`.
+Still to do: post-export validation and the open checks below.
+
 ### Build
 
 1.  **Export plan builder** (pure, no I/O, heavily unit-tested):
@@ -325,12 +331,12 @@ The end of Phase 1.
 
 -   [ ] Exporting `rzs3e1.mkv` with only the Japanese audio and one
     subtitle track produces an MKV with exactly those streams plus video.
--   [ ] A +1.25 s audio offset appears in the output (FFprobe start time
+-   [x] A +1.25 s audio offset appears in the output (FFprobe start time
     within one audio frame; measured 1.272 s on E-AC-3).
 -   [ ] Negative offsets work: the track starts earlier and stays in
     sync.
 -   [ ] Subtitle offsets shift cue times in the output.
--   [ ] Language, title and default flags are correct in the output.
+-   [x] Language, title and default flags are correct in the output.
 -   [ ] An MP4 input exports as MP4, with subtitle conversion warnings
     where needed.
 -   [ ] No re-encoding happens unless "precise" is on (export of a

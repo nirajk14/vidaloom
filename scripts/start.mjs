@@ -20,6 +20,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** The web app (React + Vite). Shared pieces (tools/, .vidaloom/) stay at the repo root. */
+const WEB = path.join(ROOT, 'web');
 const STATE_DIR = path.join(ROOT, '.vidaloom');
 const APP_DIR = path.join(STATE_DIR, 'app');
 const BUILD_TMP_DIR = path.join(STATE_DIR, 'build-tmp');
@@ -100,18 +102,18 @@ function checkFfmpeg() {
 }
 
 function checkDependencies() {
-  const installedLock = path.join(ROOT, 'node_modules', '.package-lock.json');
+  const installedLock = path.join(WEB, 'node_modules', '.package-lock.json');
   if (!fs.existsSync(installedLock)) {
     fail('App dependencies are not installed. Run install-vidaloom.bat.');
   }
   // npm ci/install rewrites node_modules/.package-lock.json; if package-lock.json is
   // newer, dependencies changed (e.g. after a git pull) and must be reinstalled.
-  const lockTime = fs.statSync(path.join(ROOT, 'package-lock.json')).mtimeMs;
+  const lockTime = fs.statSync(path.join(WEB, 'package-lock.json')).mtimeMs;
   if (lockTime > fs.statSync(installedLock).mtimeMs + 1000) {
     fail('Dependencies changed since they were installed. Run install-vidaloom.bat again.');
   }
   for (const bin of ['vite/bin/vite.js', 'typescript/bin/tsc']) {
-    if (!fs.existsSync(path.join(ROOT, 'node_modules', bin))) {
+    if (!fs.existsSync(path.join(WEB, 'node_modules', bin))) {
       fail(`Dependency "${bin.split('/')[0]}" is missing. Run install-vidaloom.bat again.`);
     }
   }
@@ -122,6 +124,7 @@ function checkDependencies() {
 /* Build (only when sources changed; atomic swap)                      */
 /* ------------------------------------------------------------------ */
 
+/** Paths inside web/ that affect the build. */
 const BUILD_INPUTS = [
   'src', 'public', 'index.html', 'package-lock.json', 'vite.config.ts',
   'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json',
@@ -130,7 +133,7 @@ const BUILD_INPUTS = [
 function hashSources() {
   const hash = createHash('sha256');
   const visit = (rel) => {
-    const abs = path.join(ROOT, rel);
+    const abs = path.join(WEB, rel);
     if (!fs.existsSync(abs)) return;
     const stat = fs.statSync(abs);
     if (stat.isDirectory()) {
@@ -145,8 +148,8 @@ function hashSources() {
 }
 
 function runNodeScript(script, args) {
-  const result = spawnSync(process.execPath, [path.join(ROOT, 'node_modules', script), ...args], {
-    cwd: ROOT,
+  const result = spawnSync(process.execPath, [path.join(WEB, 'node_modules', script), ...args], {
+    cwd: WEB,
     stdio: 'inherit',
   });
   return result.status === 0;
@@ -221,11 +224,11 @@ async function serve(port, tools, browser) {
   const server = spawn(
     process.execPath,
     [
-      path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'),
+      path.join(WEB, 'node_modules', 'vite', 'bin', 'vite.js'),
       'preview', '--outDir', APP_DIR, '--host', HOST, '--port', String(port), '--strictPort',
     ],
     {
-      cwd: ROOT,
+      cwd: WEB,
       // Exposed for the local media server (Milestone 3)
       env: { ...process.env, FFMPEG_PATH: tools.ffmpeg, FFPROBE_PATH: tools.ffprobe },
       stdio: ['ignore', 'pipe', 'inherit'],

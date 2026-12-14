@@ -5,7 +5,7 @@ rem
 rem  Installs everything VidaLoom needs to run locally:
 rem    1. Node.js LTS (+ npm)          - via winget, only if missing or too old
 rem    2. FFmpeg + FFprobe             - pinned build, into .\tools\ffmpeg
-rem    3. App dependencies             - exact versions from package-lock.json
+rem    3. Web app dependencies         - exact versions from web\package-lock.json
 rem
 rem  Safe to run again at any time: finished steps are skipped.
 rem  To add a dependency in future: write a ":step_xxx" section below and
@@ -121,12 +121,15 @@ exit /b 0
 
 
 rem ==========================================================================
-rem  Step 3: App dependencies (exact versions from package-lock.json)
+rem  Step 3: Web app dependencies (exact versions from web\package-lock.json)
 rem ==========================================================================
 :step_npm
 echo  [3/%TOTAL_STEPS%] App dependencies
+pushd "%~dp0web"
 call npm ci --no-audit --no-fund --loglevel=error
-if errorlevel 1 (
+set "NPM_EXIT=!ERRORLEVEL!"
+popd
+if not "!NPM_EXIT!"=="0" (
   echo    npm could not install the dependencies.
   echo    If VidaLoom is running, close it and try again.
   exit /b 1
