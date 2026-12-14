@@ -9,6 +9,9 @@
  *      build never takes down the last working version.
  *   3. Serves it on 127.0.0.1 only (never exposed to the network) and opens the browser.
  *
+ * Only one VidaLoom runs at a time. Starting it again while it runs asks the running
+ * window to restart (rebuilding if the source changed) and closes the new window.
+ *
  * Flags: --check  --port N  --no-browser  --rebuild
  */
 
@@ -30,6 +33,12 @@ const MIN_NODE_MAJOR = 20;
 const DEFAULT_PORT = 7870;
 const HOST = '127.0.0.1';
 const IS_WINDOWS = process.platform === 'win32';
+/** Held by the running launcher: { pid, port }. Its time stamp is refreshed as a heartbeat. */
+const LOCK_FILE = path.join(STATE_DIR, 'webui.lock');
+/** Written by a second launch to ask the running one to restart. */
+const RESTART_FILE = path.join(STATE_DIR, 'webui.restart');
+const HEARTBEAT_MS = 3000;
+const LOCK_STALE_MS = 15000;
 
 /* ------------------------------------------------------------------ */
 /* Output helpers                                                      */
@@ -187,6 +196,103 @@ function buildIfNeeded(force) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Single instance                                                     */
+/* ------------------------------------------------------------------ */
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+
+/** The running launcher, if any: its lock is fresh and its process is alive. */
+function runningInstance() {
+  try {
+    const stat = fs.statSync(LOCK_FILE);
+    const info = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
+    const fresh = Date.now() - stat.mtimeMs < LOCK_STALE_MS;
+    if (fresh && info.pid !== process.pid && processAlive(info.pid)) return info;
+  } catch {
+    /* no lock, or unreadable: nobody is running */
+  }
+  return null;
+}
+
+/** Takes the lock, or returns false if another launcher holds it. */
+function acquireLock() {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, port: null }), { flag: 'wx' });
+      break;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      if (runningInstance()) return false;
+      fs.rmSync(LOCK_FILE, { force: true }); // left behind by a closed window
+    }
+  }
+  if (runningInstance()) return false;
+  fs.rmSync(RESTART_FILE, { force: true });
+  const timer = setInterval(() => {
+    const now = new Date();
+    try {
+      fs.utimesSync(LOCK_FILE, now, now);
+    } catch {
+      /* removed while exiting */
+    }
+  }, HEARTBEAT_MS);
+  timer.unref();
+  process.on('exit', () => {
+    try {
+      if (JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')).pid === process.pid) fs.rmSync(LOCK_FILE);
+    } catch {
+      /* already gone */
+    }
+  });
+  return true;
+}
+
+function recordPort(port) {
+  fs.writeFileSync(LOCK_FILE, JSON.stringify({ pid: process.pid, port }));
+}
+
+/** Asks the running launcher to restart; resolves true once it has picked up the request. */
+async function requestRestart(args) {
+  fs.writeFileSync(RESTART_FILE, JSON.stringify({ rebuild: args.rebuild, browser: args.browser }));
+  for (let waited = 0; waited < 10000; waited += 250) {
+    if (!fs.existsSync(RESTART_FILE)) return true;
+    await sleep(250);
+  }
+  fs.rmSync(RESTART_FILE, { force: true });
+  return false;
+}
+
+/** Resolves with the restart request when another launch asks for one. */
+function watchForRestart() {
+  let timer;
+  const request = new Promise((resolve) => {
+    timer = setInterval(() => {
+      if (!fs.existsSync(RESTART_FILE)) return;
+      let req = {};
+      try {
+        req = JSON.parse(fs.readFileSync(RESTART_FILE, 'utf8'));
+      } catch {
+        /* treat as a plain restart */
+      }
+      fs.rmSync(RESTART_FILE, { force: true }); // tells the other launch it was picked up
+      clearInterval(timer);
+      resolve(req);
+    }, 500);
+  });
+  return { request, stop: () => clearInterval(timer) };
+}
+
+/* ------------------------------------------------------------------ */
 /* Serve                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -219,7 +325,7 @@ function openBrowser(url) {
   spawn(cmd, args, { stdio: 'ignore', detached: true, windowsHide: true }).unref();
 }
 
-async function serve(port, tools, browser) {
+function startServer(port, tools, browser) {
   const url = `http://${HOST}:${port}/`;
   const server = spawn(
     process.execPath,
@@ -229,7 +335,6 @@ async function serve(port, tools, browser) {
     ],
     {
       cwd: WEB,
-      // Exposed for the local media server (Milestone 3)
       env: { ...process.env, FFMPEG_PATH: tools.ffmpeg, FFPROBE_PATH: tools.ffprobe },
       stdio: ['ignore', 'pipe', 'inherit'],
     }
@@ -249,13 +354,42 @@ async function serve(port, tools, browser) {
     if (browser) openBrowser(url);
   });
 
-  const stop = () => server.kill();
+  const exited = new Promise((resolve) => server.on('exit', (c) => resolve(c ?? 0)));
+  return {
+    exited,
+    stop: () => {
+      server.kill();
+      return exited;
+    },
+  };
+}
+
+/** Serves until stopped; restarts in this window when another launch asks for it. */
+async function serve(port, tools, browser) {
+  let current;
+  const stop = () => current?.stop();
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
-  const code = await new Promise((resolve) => server.on('exit', (c) => resolve(c ?? 0)));
-  // Ctrl+C ends the server normally
-  return code === 0 || code === null ? 0 : code;
+  for (;;) {
+    current = startServer(port, tools, browser);
+    const restart = watchForRestart();
+    const result = await Promise.race([
+      current.exited.then((code) => ({ code })),
+      restart.request.then((req) => ({ req })),
+    ]);
+    restart.stop();
+    if ('code' in result) {
+      // Ctrl+C ends the server normally
+      return result.code === 0 || result.code === null ? 0 : result.code;
+    }
+
+    log();
+    log('VidaLoom was started again: restarting in this window...');
+    await current.stop();
+    buildIfNeeded(Boolean(result.req.rebuild));
+    browser = result.req.browser !== false;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -275,8 +409,20 @@ async function main() {
     return 0;
   }
 
+  if (!acquireLock()) {
+    log();
+    if (await requestRestart(args)) {
+      log('VidaLoom is already running in another window. It is restarting there;');
+      log('this window closes in a moment.');
+      await sleep(2500);
+      return 0;
+    }
+    fail('VidaLoom seems to be running in another window but did not respond. Close that window and try again.');
+  }
+
   buildIfNeeded(args.rebuild);
   const port = await pickPort(args.port);
+  recordPort(port);
   return serve(port, tools, args.browser);
 }
 

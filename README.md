@@ -57,6 +57,10 @@ On each start, the launcher:
   starting (the last working version is used);
 - serves the app on your computer only, on port 7870 or the next free port.
 
+Only one VidaLoom runs at a time. Starting `start-webui.bat` again while it
+runs restarts VidaLoom in the window that is already open (rebuilding if the
+source changed), and the new window closes by itself.
+
 Options (e.g. `start-webui.bat --port 8000`):
 
 | Option | Effect |

@@ -354,26 +354,110 @@ tracks, preview, and export the same format with the changes applied.
 
 # Phase 2 --- Editing and composition (outline)
 
-Plan these in detail when Phase 1 is complete.
+Plan each milestone in detail when the one before it is done. Everything
+here comes before the visualizer and kinetic typography (Phase 3).
 
--   **Milestone 6 --- Projects:** save/load versioned JSON projects;
+-   **Milestone 6 --- Re-encoding export engine:** the foundation for the
+    edits below. Encode only what changed and copy the rest; quality and
+    resolution presets; GPU encoders (NVENC/QSV/AMF) with a CPU fallback;
+    mixing concurrent audio tracks into one (`amix`); frame-rate
+    conforming; progress and cancel as in Milestone 5.
+
+-   **Milestone 7 --- Split and delete:**
+    -   **Split** the selected track at the playhead (button and key
+        shortcut). A track becomes a row of segments that keep their own
+        offset and source range; splitting several selected tracks at
+        once splits them all at the same point.
+    -   **Delete** a split segment: it leaves a gap by default (an option
+        closes the gap and pulls later segments left). Deleted segments
+        are left out of the preview and the export.
+    -   Undo/redo for split, delete and move.
+    -   Export: audio and subtitles are cut on exact timestamps; video cut
+        points are frame-accurate by re-encoding around the cut (or
+        snapped to keyframes when "copy only" is chosen, with a warning).
+
+-   **Milestone 8 --- Volume of split audio segments:**
+    -   Volume per segment (slider and dB value), applied in the preview
+        (Web Audio gain) and in the export (`volume` per segment).
+    -   Short automatic fades at segment edges so cuts and volume steps
+        don't click; optional longer fade in/out per segment.
+    -   Only audio tracks with changed segments are re-encoded.
+
+-   **Milestone 9 --- Several videos of different sizes:**
+    -   Mixing sources such as a 1080p first video with a later 2K or 4K
+        one: the output size is set by the first video (or a chosen
+        preset) and every other video is scaled to it.
+    -   Per video: **Fit** (letterbox), **Fill** (crop) or **Original
+        size**, plus position; high-quality scaling (Lanczos) in export.
+    -   Preview: large sources use proxies so 4K stays smooth; the export
+        always uses the originals.
+    -   Different frame rates and pixel formats are conformed in export.
+
+-   **Milestone 10 --- Overlap and images:**
+    -   Videos may overlap in time; the layer order (row order, layer 0 on
+        top) decides what is in front. Per layer: position, size and
+        opacity, editable by dragging in the preview.
+    -   **Image tracks** (PNG, JPG, WebP; transparency kept): a duration
+        on the timeline, overlap with videos and other images, same
+        position/size/opacity controls. Useful for logos, title cards
+        and backgrounds for audio-only projects.
+    -   Export composites with `overlay` (with `enable` time ranges) and
+        `scale`; preview and export use the same layout maths.
+
+-   **Milestone 11 --- Projects:** save/load versioned JSON projects;
     files are referenced by path, so reopening needs no relinking unless
     files moved (then prompt to locate them).
--   **Milestone 7 --- Re-encoding export:** format conversion, resolution
-    and quality presets, GPU encoders, mixing concurrent audio tracks
-    into one (`amix`), burning in subtitles with full ASS styling
-    (libass).
--   **Milestone 8 --- Cutting and trimming:** in/out points, multiple
-    clips, frame-accurate cuts.
--   **Milestone 9 --- Caption styling and animation**, rendered through
-    generated ASS so preview and export match.
--   **Milestone 10 --- Audio analysis and visualizer** (FFmpeg filters
-    such as `showwaves`/`showspectrum`, or analysis data for a custom
-    renderer).
--   **Milestone 11 --- Performance and reliability:** long files, many
+
+-   **Milestone 12 --- Performance and reliability:** long files, many
     tracks, memory, startup time, crash recovery of jobs.
--   **Milestone 12 --- Packaging:** optional desktop app (Tauri or
-    Electron sidecar FFmpeg), macOS/Linux install/start scripts.
+
+-   **Milestone 13 --- Desktop app (alongside the web app):** a native
+    app for Windows and Linux in C/C++ (Qt 6, with libmpv for playback),
+    built before Phase 3. The web app stays and keeps working; both share
+    the same FFmpeg engine in `tools/`, the same project file format and
+    the same export rules, so a project opens in either.
+    -   Native playback of every format FFmpeg reads (no browser
+        conversion or proxies needed), smooth 4K and many tracks.
+    -   The same editor features as the web app at this point: tracks,
+        sections, offsets, split/delete, segment volume, layers, images
+        and export.
+    -   Installers or portable builds for Windows and Linux; the web app's
+        `.bat` scripts stay for the browser version.
+
+------------------------------------------------------------------------
+
+# Phase 3 --- Audio visualizer and kinetic typography (last phase)
+
+The last phase, and the most open-ended: it needs proper research and
+probably building new things rather than wiring up existing ones. Each
+visualizer and typography type is designed and tuned carefully on its
+own, with preview and export matching exactly.
+
+-   **Milestone 14 --- Research and design:**
+    -   Survey visualizer styles (bars, waveform, spectrum, circular,
+        particles) and kinetic typography styles (word-by-word, karaoke
+        fill, typewriter, bounce, scale/slide, per-letter motion).
+    -   Decide the rendering path: what the preview draws (Canvas/WebGL)
+        and how export renders the same frames (generated ASS for text
+        where possible; rendered frames piped to FFmpeg where not).
+    -   Timing data: line, word and syllable timing from LRC, ASS karaoke
+        tags and SRT; tools to fix timing by hand; optional automatic
+        alignment of lyrics to audio.
+    -   Output: a design document and small prototypes of each type.
+
+-   **Milestone 15 --- Audio visualizer:** audio analysis in the engine
+    (spectrum/levels per frame), each visualizer type built and tuned one
+    at a time, with colours, size and position controls; works over
+    video, images or plain backgrounds.
+
+-   **Milestone 16 --- Kinetic typography:** animation building blocks
+    (enter, emphasis, exit), per-word and per-syllable timing, fonts and
+    styling; each style built and tuned one at a time.
+
+-   **Milestone 17 --- Quick templates:** ready-made lyric video templates
+    (background + visualizer + typography style) so a lyric video can be
+    made instantly from an audio file and its lyrics; templates are
+    editable and can be saved as new templates.
 
 ------------------------------------------------------------------------
 
@@ -395,7 +479,7 @@ Avoid until Phase 1 is done:
 
 -   Re-encoding beyond the optional "precise" audio shift.
 -   Cutting, trimming or multi-clip editing.
--   Caption styling/animation and visualizers.
+-   Caption animation, visualizers and kinetic typography (Phase 3).
 -   Cloud features, accounts, collaboration.
 -   Exposing the engine beyond 127.0.0.1.
 
