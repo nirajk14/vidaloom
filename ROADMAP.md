@@ -431,6 +431,27 @@ here comes before the visualizer and kinetic typography (Phase 3).
         and export.
     -   Installers or portable builds for Windows and Linux; the web app's
         `.bat` scripts stay for the browser version.
+    -   **Started early (2026-12-16)** because browser preview performance
+        limits the web app. Built in `desktop/` (C++20, Qt 6 Widgets,
+        libmpv; MSYS2 UCRT64 toolchain on Windows), in small steps that
+        follow the web milestones:
+        -   **D0 --- Setup** ✅ CMake project, main window with menus,
+            Qt and libmpv linked, `desktop/build.sh`, `start-desktop.bat`,
+            `--smoke-test` build check.
+        -   **D1 --- Project model and import:** the same project model as
+            the web app (JSON-compatible); open files by path; probe them
+            with FFprobe from `tools/` into tracks.
+        -   **D2 --- Subtitles:** parse SRT/VTT/ASS (and embedded tracks)
+            into cues; cue list.
+        -   **D3 --- Playback:** libmpv player embedded in the window
+            (render API); play/pause/seek, audio and subtitle track
+            switching, any format FFmpeg reads, no proxies.
+        -   **D4 --- Timeline and tracks:** sections, rows, offsets by drag
+            and exact entry, enable/alternative tracks, zoom, playhead.
+        -   **D5 --- Export:** the same export rules as the web app
+            (stream copy, offsets, trims), FFmpeg run as a child process
+            with progress and cancel.
+        -   **D6 --- Split, delete and bin:** as in the web app.
 
 ------------------------------------------------------------------------
 

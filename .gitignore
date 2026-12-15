@@ -31,3 +31,6 @@ tools/
 
 # Exported files
 outputs/
+
+# Desktop build output
+desktop/build/
