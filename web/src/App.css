@@ -2640,3 +2640,289 @@
   outline: 2px dashed #6366f1;
   outline-offset: -6px;
 }
+
+/* ---- Timeline toolbox: add track, split, delete, bin ------------------- */
+.tl-section.type-restored::before { background: #e879f9; }
+
+.tl-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.tl-toolbox {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: #11121b;
+  border: 1px solid #2a2d40;
+  border-radius: 7px;
+}
+
+.tl-tool-wrap {
+  position: relative;
+  display: flex;
+}
+
+.tl-tool {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #d4d4d8;
+  cursor: pointer;
+}
+
+.tl-tool:hover:not(:disabled),
+.tl-tool.active {
+  background: #262839;
+  border-color: #36394e;
+  color: #ffffff;
+}
+
+.tl-tool-danger:hover:not(:disabled) {
+  color: #fca5a5;
+}
+
+.tl-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tl-tool:focus-visible {
+  outline: 2px solid #818cf8;
+  outline-offset: 1px;
+}
+
+.tl-tool-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: #2f3246;
+}
+
+.tl-tool-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #e879f9;
+  color: #1a0b1f;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+}
+
+.tl-tool-note {
+  font-size: 0.72rem;
+  color: #a1a1aa;
+}
+
+.tl-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  background: #1a1b28;
+  border: 1px solid #34374c;
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+.tl-add-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+}
+
+.tl-add-menu button {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #e4e4e7;
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-add-menu button:hover,
+.tl-add-menu button:focus-visible {
+  background: #2a2c40;
+  outline: none;
+}
+
+.tl-bin {
+  width: 340px;
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tl-bin-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid #2a2d40;
+  font-size: 0.8rem;
+  color: #f4f4f5;
+}
+
+.tl-bin-head small {
+  color: #8b8ba0;
+  font-size: 0.7rem;
+}
+
+.tl-bin-empty {
+  margin: 0;
+  padding: 0.9rem 0.75rem;
+  font-size: 0.78rem;
+  color: #71717a;
+}
+
+.tl-bin ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.tl-bin li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.4rem;
+  border-radius: 5px;
+}
+
+.tl-bin li:hover {
+  background: #222435;
+}
+
+.tl-bin-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.tl-bin-name {
+  font-size: 0.76rem;
+  color: #e4e4e7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tl-bin-time {
+  font-size: 0.68rem;
+  color: #8b8ba0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-bin li button {
+  flex-shrink: 0;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid #4338ca;
+  border-radius: 5px;
+  background: #312e81;
+  color: #e0e7ff;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.tl-bin li button:hover {
+  background: #3730a3;
+}
+
+/* Parts of split tracks */
+.tl-bar.track-selected {
+  box-shadow: 0 0 0 1px #71717a;
+}
+
+.tl-lane-empty {
+  /* Stays in view while the lanes scroll sideways */
+  position: sticky;
+  left: 8px;
+  display: inline-block;
+  line-height: var(--tl-row-h);
+  padding-left: 8px;
+  font-size: 0.7rem;
+  font-style: italic;
+  color: #5b5b6e;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tl-fill-btn {
+  padding: 0.2rem 0.6rem;
+  border: 1px dashed #4b4e66;
+  border-radius: 5px;
+  background: transparent;
+  color: #c7c7d4;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.tl-fill-btn:hover {
+  border-color: #818cf8;
+  color: #ffffff;
+}
+
+/* ---- Preview options --------------------------------------------------- */
+.btn-drawer-toggle.active {
+  color: #ffffff;
+  background: #292a3c;
+  border-color: #4f46e5;
+}
+
+.preview-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1.1rem;
+  background: #11121b;
+  border: 1px solid #252839;
+  border-radius: 8px;
+}
+
+.preview-options-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.preview-options-head h4 {
+  margin: 0;
+  font-size: 0.95rem;
+  color: #f4f4f5;
+}
+
+.preview-options-head .controls-hint {
+  flex: 1;
+}
+
+.preview-options-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #71717a;
+}

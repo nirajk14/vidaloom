@@ -74,6 +74,25 @@ const TrackStateFields = {
   statusMessage: z.string().optional(),
 };
 
+/** A kept part of a track, in track time (composition time = offset + track time). */
+export const SegmentSchema = z.object({
+  id: z.string().min(1),
+  start: z.number().nonnegative(),
+  end: z.number().nonnegative(),
+});
+export type Segment = z.infer<typeof SegmentSchema>;
+
+/** Split / delete / restore state, shared by video, audio and subtitle tracks. */
+const EditFields = {
+  /**
+   * Kept parts of the track, in track time. Absent = the whole track (never split);
+   * empty = nothing left (everything deleted, or a new empty track).
+   */
+  segments: z.array(SegmentSchema).optional(),
+  /** Set on tracks in the "Restored" section: the id of the track the part came from. */
+  restoredFrom: z.string().optional(),
+};
+
 export const NormalizedRectSchema = z.object({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),
@@ -96,18 +115,21 @@ const BaseLayerSchema = z.object({
 
 export const VideoLayerSchema = BaseLayerSchema.extend({
   type: z.literal('video'),
-  assetId: z.string().min(1),
+  /** Empty for a new empty track that has no file yet. */
+  assetId: z.string(),
   sourceStartTime: z.number().nonnegative().default(0), // offset in source asset in seconds
   offset: z.number().default(0), // timeline offset in seconds
   volume: z.number().min(0).max(1).default(1),
   muted: z.boolean().default(false),
   playbackRate: z.number().positive().default(1),
+  ...EditFields,
 });
 export type VideoLayer = z.infer<typeof VideoLayerSchema>;
 
 export const AudioLayerSchema = BaseLayerSchema.extend({
   type: z.literal('audio'),
-  assetId: z.string().min(1),
+  /** Empty for a new empty track that has no file yet. */
+  assetId: z.string(),
   sourceStartTime: z.number().nonnegative().default(0),
   offset: z.number().default(0), // timeline offset in seconds (+ delays, - advances)
   volume: z.number().min(0).max(1).default(1),
@@ -117,6 +139,7 @@ export const AudioLayerSchema = BaseLayerSchema.extend({
   language: z.string().optional(),
   /** While processing, assetId points at the container the stream comes from. */
   ...TrackStateFields,
+  ...EditFields,
 });
 export type AudioLayer = z.infer<typeof AudioLayerSchema>;
 
@@ -154,6 +177,7 @@ export const CaptionLayerSchema = BaseLayerSchema.extend({
   trackRole: TrackRoleSchema.default('alternative'),
   language: z.string().optional(),
   ...TrackStateFields,
+  ...EditFields,
   style: CaptionStyleSchema.default({}),
 });
 export type CaptionLayer = z.infer<typeof CaptionLayerSchema>;
@@ -186,6 +210,17 @@ export const CompositionSettingsSchema = z.object({
 });
 export type CompositionSettings = z.infer<typeof CompositionSettingsSchema>;
 
+/** A deleted part, kept in the bin so it can be restored. */
+export const DeletedSegmentSchema = z.object({
+  id: z.string().min(1),
+  /** The track as it was when the part was deleted (used if that track is gone). */
+  layer: LayerSchema,
+  /** The deleted part, in that track's time. */
+  segment: SegmentSchema,
+  deletedAt: z.number(),
+});
+export type DeletedSegment = z.infer<typeof DeletedSegmentSchema>;
+
 export const CompositionProjectSchema = z.object({
   id: z.string().min(1),
   version: z.literal(1),
@@ -193,6 +228,8 @@ export const CompositionProjectSchema = z.object({
   settings: CompositionSettingsSchema,
   assets: z.array(AssetSchema),
   layers: z.array(LayerSchema),
+  /** The bin: deleted parts, newest last. */
+  deletedSegments: z.array(DeletedSegmentSchema).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

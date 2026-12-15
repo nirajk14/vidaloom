@@ -121,6 +121,7 @@ export const RemotionPlayerPreview: React.FC = () => {
   const durationInFrames = Math.max(1, Math.round(durationInSeconds * fps));
 
   const [showExport, setShowExport] = useState(false);
+  const [showPreviewOptions, setShowPreviewOptions] = useState(false);
   const [showCuesDrawer, setShowCuesDrawer] = useState(false);
   const [currentFrame, setCurrentFrame] = useState(0);
 
@@ -183,6 +184,15 @@ export const RemotionPlayerPreview: React.FC = () => {
 
         <div className="preview-topbar-actions">
           <button
+            type="button"
+            className={`btn-drawer-toggle ${showPreviewOptions ? 'active' : ''}`}
+            onClick={() => setShowPreviewOptions((v) => !v)}
+            aria-expanded={showPreviewOptions}
+            title="How the preview shows subtitles. Doesn't change the exported file."
+          >
+            ⚙ Preview options
+          </button>
+          <button
             className="btn-drawer-toggle"
             onClick={() => setShowCuesDrawer(!showCuesDrawer)}
           >
@@ -232,6 +242,42 @@ export const RemotionPlayerPreview: React.FC = () => {
         the exact result depends on your export settings.
       </p>
 
+      {/* Preview-only settings: subtitle look of the active caption track */}
+      {showPreviewOptions && (
+        <div className="preview-options">
+          <div className="preview-options-head">
+            <h4>Preview options</h4>
+            <span className="controls-hint">
+              Only change how the preview looks: the exported file keeps each
+              subtitle track’s own styling.
+            </span>
+            <button
+              type="button"
+              className="btn-drawer-toggle"
+              onClick={() => setShowPreviewOptions(false)}
+              aria-label="Close preview options"
+            >
+              ✕
+            </button>
+          </div>
+          {activeCaptionLayer ? (
+            <>
+              <span className="strip-label">
+                Caption style: {activeCaptionLayer.name}
+              </span>
+              <CaptionStyleControls
+                style={activeCaptionLayer.style}
+                onChange={handleStyleChange}
+              />
+            </>
+          ) : (
+            <p className="preview-options-empty">
+              Add a subtitle track to change how subtitles look in the preview.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Collapsible Cue List Drawer */}
       {showCuesDrawer && (
         <div className="cues-list-drawer">
@@ -273,18 +319,6 @@ export const RemotionPlayerPreview: React.FC = () => {
         cuesByAssetId={cuesByAssetId}
       />
 
-      {/* Subtitle & CC Styling Controls (applies to the active caption track) */}
-      {activeCaptionLayer && (
-        <>
-          <span className="strip-label">
-            Caption style: {activeCaptionLayer.name}
-          </span>
-          <CaptionStyleControls
-            style={activeCaptionLayer.style}
-            onChange={handleStyleChange}
-          />
-        </>
-      )}
     </div>
   );
 };

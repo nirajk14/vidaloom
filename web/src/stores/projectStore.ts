@@ -25,7 +25,20 @@ import {
   extractEmbeddedSubtitles,
   probeEmbeddedTracks,
 } from '../engine/media/embeddedTracks';
-import { CaptionStyleSchema, EmbeddedTrack } from '../types/project';
+import {
+  CaptionStyleSchema,
+  DeletedSegment,
+  EmbeddedTrack,
+  Segment,
+} from '../types/project';
+import {
+  getSegments,
+  hasSegments,
+  overlapsSegments,
+  removeSegment,
+  splitSegments,
+  trackSection,
+} from '../engine/timeline/segments';
 
 export interface EmbeddedImportJob {
   /** 0..1 */
@@ -80,6 +93,18 @@ export interface ImportOptions {
     >
   >;
   embeddedFrom?: Asset['embeddedFrom'];
+  /** Puts the file into this empty track (same type) instead of creating a new one. */
+  targetLayerId?: string;
+}
+
+/** Track types the user can add as an empty track. */
+export type EmptyTrackType = 'video' | 'audio' | 'caption';
+
+/** Whether a track has no file yet (a new empty track). */
+export function isEmptyTrack(layer: Layer): boolean {
+  if (layer.type === 'video' || layer.type === 'audio') return !layer.assetId;
+  if (layer.type === 'caption') return !layer.subtitleAssetId && !layer.status;
+  return false;
 }
 
 /** Default caption style used for new caption tracks (desktop-player look). */
@@ -87,10 +112,14 @@ const DEFAULT_CAPTION_STYLE: CaptionLayer['style'] = CaptionStyleSchema.parse(
   {}
 );
 
-/** Returns ids of assets not referenced by any layer. */
-function findOrphanAssetIds(assets: Asset[], layers: Layer[]): string[] {
+/** Returns ids of assets not referenced by any layer (or by a part in the bin). */
+function findOrphanAssetIds(
+  assets: Asset[],
+  layers: Layer[],
+  bin: DeletedSegment[] = []
+): string[] {
   const referenced = new Set<string>();
-  for (const layer of layers) {
+  for (const layer of [...layers, ...bin.map((d) => d.layer)]) {
     if (layer.type === 'video' || layer.type === 'audio')
       referenced.add(layer.assetId);
     if (layer.type === 'caption' && layer.subtitleAssetId)
@@ -125,6 +154,8 @@ function applyTrackEnabled(
 interface ProjectState {
   project: CompositionProject;
   selectedLayerId: string | null;
+  /** Selected part of the selected track (null = the track as a whole). */
+  selectedSegmentId: string | null;
   /** Progress of running embedded-track extractions, keyed by embeddedJobKey(). */
   embeddedJobs: Record<string, EmbeddedImportJob>;
 
@@ -155,7 +186,8 @@ interface ProjectState {
   removeAsset: (assetId: string) => void;
   createLayerForAsset: (
     assetId: string,
-    overrides?: ImportOptions['layer']
+    overrides?: ImportOptions['layer'],
+    targetLayerId?: string
   ) => Layer | null;
   addLayer: (layer: Layer) => void;
   updateLayer: (layerId: string, updates: Partial<Layer>) => void;
@@ -174,7 +206,27 @@ interface ProjectState {
   moveTrack: (layerId: string, direction: -1 | 1) => void;
   setTrackOffset: (layerId: string, offsetSeconds: number) => void;
   setTrackRole: (layerId: string, role: TrackRole) => void;
-  selectLayer: (layerId: string | null) => void;
+  selectLayer: (layerId: string | null, segmentId?: string | null) => void;
+
+  /** Adds a new empty track at the bottom of its section; returns its id. */
+  addEmptyTrack: (type: EmptyTrackType) => string;
+  /**
+   * Splits tracks at a composition time. `length` is each track's length in track
+   * seconds (needed for tracks never split before). Returns how many were split;
+   * the part right of the cut on the selected track becomes the selected part.
+   */
+  splitTracks: (
+    items: { layerId: string; length: number }[],
+    compositionTime: number
+  ) => number;
+  /** Moves a part of a track to the bin. Returns false if it wasn't found. */
+  deleteSegment: (layerId: string, segmentId: string, length: number) => boolean;
+  /**
+   * Restores a part from the bin into the "Restored" section, at the same place on
+   * the timeline. It joins an earlier restored track of the same source when it
+   * fits there, otherwise it gets a new restored track. Returns that track's id.
+   */
+  restoreSegment: (binId: string) => string | null;
   loadProjectFromData: (data: unknown) => void;
   resetProject: () => void;
 }
@@ -182,6 +234,7 @@ interface ProjectState {
 export const useProjectStore = create<ProjectState>((set, get) => ({
   project: createDefaultProject(),
   selectedLayerId: null,
+  selectedSegmentId: null,
   embeddedJobs: {},
 
   addEmbeddedTracks: (assetId, trackKeys, options) => {
@@ -477,6 +530,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       embeddedJobs: {},
       project: createDefaultProject(name),
       selectedLayerId: null,
+      selectedSegmentId: null,
     });
   },
 
@@ -525,8 +579,12 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       };
     });
 
-    // Automatically create a layer for this asset if no layer exists for it yet
-    const created = get().createLayerForAsset(asset.id, options?.layer);
+    // Automatically create a layer for this asset (or fill the chosen empty track)
+    const created = get().createLayerForAsset(
+      asset.id,
+      options?.layer,
+      options?.targetLayerId
+    );
 
     // Every audio/subtitle stream of the file becomes a track right away, in file
     // order, and stays there (tracks are excluded from the export, never removed).
@@ -574,7 +632,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
         (a) => a.id !== assetId
       );
       const orphans = new Set(
-        findOrphanAssetIds(remainingAssets, layers).filter((id) =>
+        findOrphanAssetIds(remainingAssets, layers, state.project.deletedSegments).filter((id) =>
           remainingAssets.some(
             (a) => a.id === id && a.embeddedFrom?.assetId === assetId
           )
@@ -598,7 +656,8 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
 
   createLayerForAsset: (
     assetId: string,
-    overrides?: ImportOptions['layer']
+    overrides?: ImportOptions['layer'],
+    targetLayerId?: string
   ) => {
     const state = get();
     const asset = state.project.assets.find((a) => a.id === assetId);
@@ -684,18 +743,38 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       newLayer = { ...newLayer, ...allowed } as Layer;
     }
 
+    // Filling an empty track: the file takes that track's place and settings
+    const target = targetLayerId
+      ? state.project.layers.find((l) => l.id === targetLayerId)
+      : undefined;
+    if (target && target.type === newLayer.type && isEmptyTrack(target)) {
+      newLayer = {
+        ...newLayer,
+        id: target.id,
+        zIndex: target.zIndex,
+        offset: target.type === 'visualizer' ? 0 : (target.offset ?? 0),
+        ...(target.type === 'audio' || target.type === 'caption'
+          ? { trackRole: target.trackRole }
+          : {}),
+      } as Layer;
+    }
+    const filled = newLayer.id === target?.id;
+
     set((curr) => ({
       project: {
         ...curr.project,
         // A newly added alternative track becomes the active one among its alternatives
         layers: applyTrackEnabled(
-          [...curr.project.layers, newLayer],
+          filled
+            ? curr.project.layers.map((l) => (l.id === newLayer.id ? newLayer : l))
+            : [...curr.project.layers, newLayer],
           newLayer.id,
           true
         ),
         updatedAt: Date.now(),
       },
       selectedLayerId: newLayer.id,
+      selectedSegmentId: null,
     }));
 
     return newLayer;
@@ -756,7 +835,11 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set((state) => {
       const layers = state.project.layers.filter((l) => l.id !== layerId);
       const orphanIds = new Set(
-        findOrphanAssetIds(state.project.assets, layers)
+        findOrphanAssetIds(
+          state.project.assets,
+          layers,
+          state.project.deletedSegments
+        )
       );
       orphanIds.forEach((id) => assetRegistry.revoke(id));
       return {
@@ -777,10 +860,14 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       const layers = [...state.project.layers];
       const from = layers.findIndex((l) => l.id === layerId);
       if (from === -1) return {};
-      const type = layers[from].type;
+      const section = trackSection(layers[from]);
       // Nearest track of the same section in that direction
       let to = from + direction;
-      while (to >= 0 && to < layers.length && layers[to].type !== type)
+      while (
+        to >= 0 &&
+        to < layers.length &&
+        trackSection(layers[to]) !== section
+      )
         to += direction;
       if (to < 0 || to >= layers.length) return {};
       [layers[from], layers[to]] = [layers[to], layers[from]];
@@ -846,8 +933,195 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     });
   },
 
-  selectLayer: (layerId) => {
-    set({ selectedLayerId: layerId });
+  selectLayer: (layerId, segmentId = null) => {
+    set({ selectedLayerId: layerId, selectedSegmentId: layerId ? segmentId : null });
+  },
+
+  addEmptyTrack: (type) => {
+    const state = get();
+    const base = {
+      id: crypto.randomUUID(),
+      startTime: 0,
+      endTime: state.project.settings.duration,
+      zIndex: state.project.layers.length,
+      opacity: 1,
+      visible: true,
+      offset: 0,
+      transform: { x: 0, y: 0, width: 1, height: 1 },
+      segments: [] as Segment[],
+    };
+    let layer: Layer;
+    if (type === 'video') {
+      layer = {
+        ...base,
+        type: 'video',
+        name: 'Empty video track',
+        assetId: '',
+        sourceStartTime: 0,
+        volume: 1,
+        muted: false,
+        playbackRate: 1,
+      };
+    } else if (type === 'audio') {
+      layer = {
+        ...base,
+        type: 'audio',
+        name: 'Empty audio track',
+        assetId: '',
+        sourceStartTime: 0,
+        volume: 1,
+        muted: false,
+        playbackRate: 1,
+        trackRole: 'concurrent',
+        includeInExport: true,
+      };
+    } else {
+      layer = {
+        ...base,
+        type: 'caption',
+        name: 'Empty subtitle track',
+        trackRole: 'alternative',
+        includeInExport: true,
+        // An empty subtitle track doesn't take the preview from the shown one
+        visible: false,
+        style: { ...DEFAULT_CAPTION_STYLE },
+      };
+    }
+    set((curr) => ({
+      project: {
+        ...curr.project,
+        layers: [...curr.project.layers, layer],
+        updatedAt: Date.now(),
+      },
+      selectedLayerId: layer.id,
+      selectedSegmentId: null,
+    }));
+    return layer.id;
+  },
+
+  splitTracks: (items, compositionTime) => {
+    const state = get();
+    const lengths = new Map(items.map((i) => [i.layerId, i.length]));
+    let count = 0;
+    let selectedSegmentId = state.selectedSegmentId;
+    const layers = state.project.layers.map((l) => {
+      if (!lengths.has(l.id) || !hasSegments(l)) return l;
+      const trackTime = compositionTime - (l.offset ?? 0);
+      const result = splitSegments(
+        getSegments(l, lengths.get(l.id)!),
+        trackTime,
+        () => crypto.randomUUID()
+      );
+      if (!result) return l;
+      count += 1;
+      if (l.id === state.selectedLayerId) selectedSegmentId = result.rightId;
+      return { ...l, segments: result.segments } as Layer;
+    });
+    if (count === 0) return 0;
+    set({
+      project: { ...state.project, layers, updatedAt: Date.now() },
+      selectedSegmentId,
+    });
+    return count;
+  },
+
+  deleteSegment: (layerId, segmentId, length) => {
+    const state = get();
+    const layer = state.project.layers.find((l) => l.id === layerId);
+    if (!layer || !hasSegments(layer)) return false;
+    const result = removeSegment(getSegments(layer, length), segmentId);
+    if (!result) return false;
+    const entry: DeletedSegment = {
+      id: crypto.randomUUID(),
+      layer,
+      // The implicit whole-track part gets a real id once it's in the bin
+      segment: { ...result.removed, id: crypto.randomUUID() },
+      deletedAt: Date.now(),
+    };
+    set({
+      project: {
+        ...state.project,
+        layers: state.project.layers.map((l) =>
+          l.id === layerId ? ({ ...l, segments: result.segments } as Layer) : l
+        ),
+        deletedSegments: [...(state.project.deletedSegments ?? []), entry],
+        updatedAt: Date.now(),
+      },
+      selectedSegmentId: null,
+    });
+    return true;
+  },
+
+  restoreSegment: (binId) => {
+    const state = get();
+    const bin = state.project.deletedSegments ?? [];
+    const entry = bin.find((d) => d.id === binId);
+    if (!entry || !hasSegments(entry.layer)) return null;
+
+    // The source track as it is now (its media may have finished preparing since)
+    const live = state.project.layers.find((l) => l.id === entry.layer.id);
+    const source = (live && hasSegments(live) ? live : entry.layer) as Exclude<
+      Layer,
+      { type: 'visualizer' }
+    >;
+    // A part of a restored track restores into the Restored section again
+    const originId = source.restoredFrom ?? source.id;
+    const segment: Segment = { ...entry.segment, id: crypto.randomUUID() };
+    const offset = source.offset ?? 0;
+
+    let layers = [...state.project.layers];
+    const existing = layers.find(
+      (l) =>
+        hasSegments(l) &&
+        l.restoredFrom === originId &&
+        l.id !== source.id &&
+        (l.offset ?? 0) === offset &&
+        !overlapsSegments(l.segments ?? [], segment)
+    );
+
+    let targetId: string;
+    if (existing && hasSegments(existing)) {
+      targetId = existing.id;
+      layers = layers.map((l) =>
+        l.id === existing.id
+          ? ({
+              ...l,
+              segments: [...(existing.segments ?? []), segment].sort(
+                (a, b) => a.start - b.start
+              ),
+            } as Layer)
+          : l
+      );
+    } else {
+      targetId = crypto.randomUUID();
+      const baseName = source.name.replace(/ \(restored\)$/, '');
+      const restored = {
+        ...source,
+        id: targetId,
+        name: `${baseName} (restored)`,
+        restoredFrom: originId,
+        segments: [segment],
+        zIndex: layers.length,
+        visible: true,
+        // Plays alongside the other tracks instead of replacing one of them
+        ...(source.type === 'audio' || source.type === 'caption'
+          ? { trackRole: 'concurrent' as const }
+          : {}),
+      } as Layer;
+      layers.push(restored);
+    }
+
+    set({
+      project: {
+        ...state.project,
+        layers,
+        deletedSegments: bin.filter((d) => d.id !== binId),
+        updatedAt: Date.now(),
+      },
+      selectedLayerId: targetId,
+      selectedSegmentId: segment.id,
+    });
+    return targetId;
   },
 
   loadProjectFromData: (data) => {
@@ -857,6 +1131,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
     set({
       project: validated,
       selectedLayerId: null,
+      selectedSegmentId: null,
     });
   },
 
@@ -867,6 +1142,7 @@ export const useProjectStore = create<ProjectState>((set, get) => ({
       embeddedJobs: {},
       project: createDefaultProject(),
       selectedLayerId: null,
+      selectedSegmentId: null,
     });
   },
 }));

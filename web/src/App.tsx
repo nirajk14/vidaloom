@@ -19,7 +19,7 @@ export function App() {
           <span className="logo-icon">🎬</span>
           <div>
             <h1>VidaLoom</h1>
-            <span className="milestone-badge">Milestone 5: Export</span>
+            <span className="milestone-badge">Editing: split &amp; delete</span>
           </div>
         </div>
 

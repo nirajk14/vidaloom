@@ -2,6 +2,7 @@ import React from 'react';
 import { useCurrentFrame, useVideoConfig } from 'remotion';
 import { AudioLayer, CompositionProject, VideoLayer } from '../types/project';
 import { isNativeAudioTrack } from '../engine/timeline/trackOffset';
+import { isInSegments } from '../engine/timeline/segments';
 import { CaptionCue } from '../types/caption';
 import { BackgroundLayerComponent } from './layers/BackgroundLayerComponent';
 import { VideoLayerComponent } from './layers/VideoLayerComponent';
@@ -36,8 +37,14 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   // Timeline rows set the stacking: the upper track is drawn on top, so draw in
   // reverse row order. (Subtitle tracks keep the order: the first shown one is the
   // main, bottom-placed track.)
+  // The Restored section sits above the others on the timeline, so its videos are
+  // drawn over the rest.
+  const reversed = [...project.layers].reverse();
+  const isRestored = (l: (typeof project.layers)[number]) =>
+    l.type !== 'visualizer' && !!l.restoredFrom;
   const sortedLayers = [
-    ...[...project.layers].reverse().filter((l) => l.type !== 'caption'),
+    ...reversed.filter((l) => l.type !== 'caption' && !isRestored(l)),
+    ...reversed.filter((l) => l.type !== 'caption' && isRestored(l)),
     ...project.layers.filter((l) => l.type === 'caption'),
   ];
 
@@ -48,14 +55,21 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   const videoWithAudioChoice = (layer: VideoLayer): VideoLayer => {
     const audioTracks = project.layers.filter(
       (l): l is AudioLayer =>
-        l.type === 'audio' && l.embeddedSource?.assetId === layer.assetId
+        l.type === 'audio' &&
+        !l.restoredFrom &&
+        l.embeddedSource?.assetId === layer.assetId
     );
     if (audioTracks.length === 0) return layer;
     const native = audioTracks.find((l) => isNativeAudioTrack(l));
     if (!native) return { ...layer, muted: true };
+    // Deleted parts of the audio track are silent even though the video plays on
+    const nativeCut = !isInSegments(
+      native.segments,
+      currentTimeInSeconds - (native.offset ?? 0)
+    );
     return {
       ...layer,
-      muted: layer.muted || !native.visible || native.muted,
+      muted: layer.muted || !native.visible || native.muted || nativeCut,
       volume: layer.volume * native.volume,
     };
   };
@@ -63,7 +77,13 @@ export const MainComposition: React.FC<MainCompositionProps> = ({
   // Subtitles are laid out on the visible picture of the top video, like a media player
   const topVideo = [...sortedLayers]
     .reverse()
-    .find((l) => l.type === 'video' && l.visible && assetUrls[l.assetId]);
+    .find(
+      (l) =>
+        l.type === 'video' &&
+        !l.restoredFrom &&
+        l.visible &&
+        assetUrls[l.assetId]
+    );
   const canvas = { x: 0, y: 0, width, height };
   let picture = canvas;
   if (topVideo?.type === 'video') {

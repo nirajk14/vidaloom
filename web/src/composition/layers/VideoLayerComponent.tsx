@@ -1,7 +1,8 @@
 import React from 'react';
 import { Sequence, Video, useVideoConfig } from 'remotion';
 import { VideoLayer } from '../../types/project';
-import { computeMediaTrackFrames } from '../../engine/timeline/trackOffset';
+import { computeSegmentPlacements } from '../../engine/timeline/trackOffset';
+import { mergeTouching } from '../../engine/timeline/segments';
 
 interface VideoLayerProps {
   layer: VideoLayer;
@@ -25,16 +26,18 @@ export const VideoLayerComponent: React.FC<VideoLayerProps> = ({
     return null;
   }
 
-  const placement = computeMediaTrackFrames({
+  // One piece per kept part; parts that touch play as one piece
+  const placements = computeSegmentPlacements({
     offsetSeconds: layer.offset ?? 0,
     sourceStartTime: layer.sourceStartTime,
     playbackRate: layer.playbackRate,
     fps,
     trackDurationSeconds: sourceDurationSeconds,
     compositionDurationSeconds: durationInFrames / fps,
+    segments: layer.segments ? mergeTouching(layer.segments) : undefined,
   });
 
-  if (!placement.shouldRender) {
+  if (placements.length === 0) {
     return null;
   }
 
@@ -47,39 +50,44 @@ export const VideoLayerComponent: React.FC<VideoLayerProps> = ({
   const height = (transform?.height ?? 1) * compositionHeight;
 
   return (
-    <Sequence
-      from={placement.sequenceFromFrame}
-      durationInFrames={placement.sequenceDurationInFrames}
-      layout="none"
-      name={layer.name}
-    >
-      <div
-        style={{
-          position: 'absolute',
-          left,
-          top,
-          width,
-          height,
-          opacity: opacity ?? 1,
-          overflow: 'hidden',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Video
-          src={src}
-          volume={layer.volume ?? 1}
-          muted={layer.muted ?? false}
-          playbackRate={layer.playbackRate ?? 1}
-          trimBefore={placement.trimBeforeFrame}
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'contain',
-          }}
-        />
-      </div>
-    </Sequence>
+    <>
+      {placements.map((placement) => (
+        <Sequence
+          key={placement.key}
+          from={placement.sequenceFromFrame}
+          durationInFrames={placement.sequenceDurationInFrames}
+          layout="none"
+          name={layer.name}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              left,
+              top,
+              width,
+              height,
+              opacity: opacity ?? 1,
+              overflow: 'hidden',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Video
+              src={src}
+              volume={layer.volume ?? 1}
+              muted={layer.muted ?? false}
+              playbackRate={layer.playbackRate ?? 1}
+              trimBefore={placement.trimBeforeFrame}
+              style={{
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+              }}
+            />
+          </div>
+        </Sequence>
+      ))}
+    </>
   );
 };

@@ -364,6 +364,14 @@ here comes before the visualizer and kinetic typography (Phase 3).
     conforming; progress and cancel as in Milestone 5.
 
 -   **Milestone 7 --- Split and delete:**
+    **Status (2026-12-16): started early, ahead of finishing Milestone 5.**
+    Built: a timeline toolbox (add empty track, split, delete, bin);
+    split at the playhead (`S`, `Shift+S` for every track); delete a part
+    (`Delete`), leaving a gap; a bin that restores parts into a
+    "Restored" section at the same time; preview plays only kept parts.
+    Export trims a track to its kept range by stream copy (`-ss`/`-t`);
+    gaps in the middle still need Milestone 6. Still to do: undo/redo,
+    the close-gap option, moving single parts, exact cuts in export.
     -   **Split** the selected track at the playhead (button and key
         shortcut). A track becomes a row of segments that keep their own
         offset and source range; splitting several selected tracks at
