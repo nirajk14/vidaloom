@@ -7,10 +7,27 @@ import React, {
   useState,
 } from 'react';
 import type { PlayerRef } from '@remotion/player';
-import { embeddedJobKey, useProjectStore } from '../../stores/projectStore';
+import {
+  EmptyTrackType,
+  embeddedJobKey,
+  isEmptyTrack,
+  useProjectStore,
+} from '../../stores/projectStore';
 import { EmbeddedTrackAction } from '../shared/EmbeddedTrackAction';
-import { IMPORT_ACCEPT, useImportFiles } from '../shared/useImportFiles';
+import {
+  IMPORT_ACCEPT,
+  TRACK_ACCEPT,
+  useImportFiles,
+} from '../shared/useImportFiles';
 import { formatOffsetLabel } from '../../engine/timeline/trackOffset';
+import {
+  TrackSection,
+  getSegments,
+  segmentAt,
+  trackSection,
+} from '../../engine/timeline/segments';
+import { formatPlayerTime } from '../../engine/subtitles/srtParser';
+import { TimelineToolbox } from './TimelineToolbox';
 import {
   TimeSpan,
   chooseTickStep,
@@ -33,12 +50,20 @@ import {
 
 type Track = VideoLayer | AudioLayer | CaptionLayer;
 
-type Section = 'video' | 'audio' | 'caption';
+type Section = TrackSection;
 
 const SECTION_TITLES: Record<Section, string> = {
   video: 'Video',
   audio: 'Audio',
   caption: 'Subtitles',
+  restored: 'Restored',
+};
+
+const SECTION_PREFIX: Record<Section, string> = {
+  video: 'V',
+  audio: 'A',
+  caption: 'S',
+  restored: 'R',
 };
 
 type Row =
@@ -120,7 +145,9 @@ const TrackHeader: React.FC<{
   layerIndex?: number;
   first: boolean;
   last: boolean;
-}> = ({ layer, label, selected, layerIndex, first, last }) => {
+  /** Opens a file picker that fills this (empty) track. */
+  onChooseFile: (layer: Track) => void;
+}> = ({ layer, label, selected, layerIndex, first, last, onChooseFile }) => {
   const selectLayer = useProjectStore((s) => s.selectLayer);
   const moveTrack = useProjectStore((s) => s.moveTrack);
   const setTrackEnabled = useProjectStore((s) => s.setTrackEnabled);
@@ -140,6 +167,7 @@ const TrackHeader: React.FC<{
     layer.type === 'audio' || layer.type === 'caption' ? layer : null;
   const icon =
     layer.type === 'video' ? '🎬' : layer.type === 'audio' ? '🎵' : '💬';
+  const empty = isEmptyTrack(layer);
   const status = roleLayer?.status;
   // The video stream is always exported; other tracks can be left out
   const included = roleLayer ? roleLayer.includeInExport : true;
@@ -245,7 +273,16 @@ const TrackHeader: React.FC<{
               Layer {layerIndex}
             </span>
           )}
-          {status && roleLayer?.embeddedSource && embeddedTrack ? (
+          {empty ? (
+            <button
+              type="button"
+              className="tl-fill-btn"
+              onClick={() => onChooseFile(layer)}
+              title={`Put a ${layer.type === 'caption' ? 'subtitle' : layer.type} file into this empty track`}
+            >
+              Choose file…
+            </button>
+          ) : status && roleLayer?.embeddedSource && embeddedTrack ? (
             // Still being prepared for the preview: its timing can be set meanwhile
             <>
               <EmbeddedTrackAction
@@ -326,11 +363,15 @@ const TrackControls: React.FC<{
 /* Timeline                                                            */
 /* ------------------------------------------------------------------ */
 
+
 interface DragState {
   layerId: string;
   pointerId: number;
   startX: number;
   startOffset: number;
+  /** Where the track's first kept part starts, in track seconds. */
+  visibleStart: number;
+  /** From the first kept part's start to the last one's end. */
   length: number;
   pxPerSec: number;
   snapPoints: number[];
@@ -343,6 +384,15 @@ interface DragInfo {
   snappedTo?: number;
 }
 
+const isTypingTarget = (target: EventTarget | null) => {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  return (
+    el.isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)
+  );
+};
+
 export const TrackManager: React.FC<TrackManagerProps> = ({
   playerRef,
   fps,
@@ -350,53 +400,73 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
   cuesByAssetId,
 }) => {
   const importInputRef = useRef<HTMLInputElement>(null);
-  const { importFiles, busy, error, clearError } = useImportFiles();
+  const fillInputRef = useRef<HTMLInputElement>(null);
+  const fillTargetRef = useRef<Track | null>(null);
+  const { importFiles, importIntoTrack, busy, error, clearError } =
+    useImportFiles();
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
 
   const layers = useProjectStore((s) => s.project.layers);
   const assets = useProjectStore((s) => s.project.assets);
+  const bin = useProjectStore((s) => s.project.deletedSegments);
   const selectedLayerId = useProjectStore((s) => s.selectedLayerId);
+  const selectedSegmentId = useProjectStore((s) => s.selectedSegmentId);
   const selectLayer = useProjectStore((s) => s.selectLayer);
   const setTrackOffset = useProjectStore((s) => s.setTrackOffset);
+  const addEmptyTrack = useProjectStore((s) => s.addEmptyTrack);
+  const splitTracks = useProjectStore((s) => s.splitTracks);
+  const deleteSegment = useProjectStore((s) => s.deleteSegment);
+  const restoreSegment = useProjectStore((s) => s.restoreSegment);
 
   const [zoom, setZoom] = useState(1);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [frozenRange, setFrozenRange] = useState<TimeSpan | null>(null);
   const [dragInfo, setDragInfo] = useState<DragInfo | null>(null);
+  const [toolNote, setToolNote] = useState<string | null>(null);
   const dragRef = useRef<DragState | null>(null);
 
-  // Sections: video, then audio, then subtitles; each keeps the layer order
-  const tracks = useMemo<Track[]>(
-    () => [
-      ...layers.filter((l): l is VideoLayer => l.type === 'video'),
-      ...layers.filter((l): l is AudioLayer => l.type === 'audio'),
-      ...layers.filter((l): l is CaptionLayer => l.type === 'caption'),
-    ],
-    [layers]
-  );
+  // Short-lived hint next to the tools (e.g. why a split did nothing)
+  useEffect(() => {
+    if (!toolNote) return;
+    const timer = setTimeout(() => setToolNote(null), 3500);
+    return () => clearTimeout(timer);
+  }, [toolNote]);
+
+  // Sections: restored parts on top, then video, audio, subtitles; each keeps the
+  // layer order
+  const tracks = useMemo<Track[]>(() => {
+    const all = layers.filter((l): l is Track => l.type !== 'visualizer');
+    return (['restored', 'video', 'audio', 'caption'] as const).flatMap(
+      (section) => all.filter((l) => trackSection(l) === section)
+    );
+  }, [layers]);
 
   const embeddedJobs = useProjectStore((s) => s.embeddedJobs);
 
-  // Rows: a heading per section, then its tracks. Tracks are never removed, so rows
-  // only move when the user moves them.
+  // Rows: a heading per section, then its tracks
   const rows = useMemo<Row[]>(() => {
-    const prefix = { video: 'V', audio: 'A', caption: 'S' };
     const result: Row[] = [];
-    for (const section of ['video', 'audio', 'caption'] as const) {
-      const inSection = tracks.filter((l) => l.type === section);
+    for (const section of [
+      'restored',
+      'video',
+      'audio',
+      'caption',
+    ] as const) {
+      const inSection = tracks.filter((l) => trackSection(l) === section);
       if (inSection.length === 0) continue;
       result.push({ kind: 'section', section, count: inSection.length });
       let concurrent = 0;
       inSection.forEach((layer, i) => {
         // Videos always stack; audio/subtitles only when set to play together
         const stacked =
-          layer.type === 'video' || layer.trackRole === 'concurrent';
+          section !== 'restored' &&
+          (layer.type === 'video' || layer.trackRole === 'concurrent');
         result.push({
           kind: 'track',
           layer,
-          label: `${prefix[section]}${i + 1}`,
+          label: `${SECTION_PREFIX[section]}${i + 1}`,
           layerIndex: stacked ? concurrent++ : undefined,
           first: i === 0,
           last: i === inSection.length - 1,
@@ -430,6 +500,22 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
       ])
     );
   }, [tracks, assets, cuesForLayer, compositionDuration]);
+
+  /** Track length in track seconds (the whole bar of a track never split). */
+  const lengthOf = useCallback(
+    (layerId: string) => {
+      const span = spans.get(layerId);
+      return span ? span.end - span.start : 0;
+    },
+    [spans]
+  );
+
+  /** Kept parts of every track, in track time. */
+  const segmentsByLayer = useMemo(
+    () =>
+      new Map(tracks.map((l) => [l.id, getSegments(l, lengthOf(l.id))])),
+    [tracks, lengthOf]
+  );
 
   // Keep the scale fixed while dragging so the bar doesn't jump under the cursor
   const liveRange = computeTimelineRange(
@@ -504,6 +590,90 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
     positionPlayhead();
   };
 
+  /* ---------------- tools: split / delete / bin / add ---------------- */
+  const selectedLayer = tracks.find((l) => l.id === selectedLayerId);
+  const selectedSegments = selectedLayer
+    ? (segmentsByLayer.get(selectedLayer.id) ?? [])
+    : [];
+
+  const splitAtPlayhead = (all: boolean) => {
+    const targets = all
+      ? tracks.filter((l) => !isEmptyTrack(l))
+      : selectedLayer
+        ? [selectedLayer]
+        : [];
+    if (targets.length === 0) {
+      setToolNote('Select a track to split (Shift: split every track).');
+      return;
+    }
+    const count = splitTracks(
+      targets.map((l) => ({ layerId: l.id, length: lengthOf(l.id) })),
+      timeRef.current
+    );
+    if (count === 0) {
+      setToolNote(
+        all
+          ? 'No track has a part under the playhead.'
+          : 'Move the playhead over a part of the selected track to split it there.'
+      );
+    } else {
+      setToolNote(
+        `Split ${count === 1 ? '1 track' : `${count} tracks`} at ${formatPlayerTime(timeRef.current)}.`
+      );
+    }
+  };
+
+  const deleteSelected = () => {
+    if (!selectedLayer) {
+      setToolNote('Select a part of a track to delete it.');
+      return;
+    }
+    const segmentId =
+      selectedSegments.find((s) => s.id === selectedSegmentId)?.id ??
+      segmentAt(
+        selectedSegments,
+        timeRef.current - (selectedLayer.offset ?? 0)
+      )?.id;
+    if (!segmentId) {
+      setToolNote(
+        'Click the part to delete, or move the playhead over it.'
+      );
+      return;
+    }
+    deleteSegment(selectedLayer.id, segmentId, lengthOf(selectedLayer.id));
+  };
+
+  const restore = (binId: string) => {
+    if (restoreSegment(binId)) setToolNote('Restored into the Restored section.');
+  };
+
+  const chooseFileFor = (layer: Track) => {
+    const input = fillInputRef.current;
+    if (!input) return;
+    fillTargetRef.current = layer;
+    input.accept = TRACK_ACCEPT[layer.type];
+    input.click();
+  };
+
+  // Keyboard: S splits, Shift+S splits every track, Delete/Backspace deletes
+  const shortcutsRef = useRef({ splitAtPlayhead, deleteSelected });
+  shortcutsRef.current = { splitAtPlayhead, deleteSelected };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingTarget(e.target)) return;
+      if (e.key === 's' || e.key === 'S') {
+        e.preventDefault();
+        shortcutsRef.current.splitAtPlayhead(e.shiftKey);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        shortcutsRef.current.deleteSelected();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   /* ---------------- ruler scrubbing ---------------- */
   const onRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -516,20 +686,30 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
     }
   };
 
-  /* ---------------- bar dragging ---------------- */
+  /* ---------------- bar dragging (moves the whole track) ---------------- */
   const onBarPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     layer: Track,
-    span: TimeSpan
+    segmentId: string
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    selectLayer(layer.id);
+    selectLayer(layer.id, segmentId);
 
+    const segments = segmentsByLayer.get(layer.id) ?? [];
+    if (segments.length === 0) return;
+    const visibleStart = segments[0].start;
+    const visibleEnd = segments[segments.length - 1].end;
+
+    // Snap to 0, the end, the playhead, and the edges of other tracks' parts
     const snapPoints = [0, compositionDuration, timeRef.current];
-    for (const [id, other] of spans) {
-      if (id !== layer.id) snapPoints.push(other.start, other.end);
+    for (const other of tracks) {
+      if (other.id === layer.id) continue;
+      const offset = other.offset ?? 0;
+      for (const seg of segmentsByLayer.get(other.id) ?? []) {
+        snapPoints.push(offset + seg.start, offset + seg.end);
+      }
     }
 
     dragRef.current = {
@@ -537,7 +717,8 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
       pointerId: e.pointerId,
       startX: e.clientX,
       startOffset: layer.offset ?? 0,
-      length: span.end - span.start,
+      visibleStart,
+      length: visibleEnd - visibleStart,
       pxPerSec,
       snapPoints,
       moved: false,
@@ -553,16 +734,18 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
     drag.moved = true;
 
     const raw = drag.startOffset + dx / drag.pxPerSec;
-    // Hold Alt to move freely without snapping
+    // Snapping works on what's visible: the first part's start, the last part's end.
+    // Hold Alt to move freely without snapping.
     const result = e.altKey
-      ? { offset: raw }
+      ? { offset: raw + drag.visibleStart }
       : snapOffset(
-          raw,
+          raw + drag.visibleStart,
           drag.length,
           drag.snapPoints,
           SNAP_PIXELS / drag.pxPerSec
         );
-    const offset = Math.round(result.offset * 1000) / 1000;
+    const offset =
+      Math.round((result.offset - drag.visibleStart) * 1000) / 1000;
 
     setTrackOffset(drag.layerId, offset);
     setDragInfo({ layerId: drag.layerId, offset, snappedTo: result.snappedTo });
@@ -598,7 +781,23 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
   return (
     <div className="track-manager">
       <div className="track-manager-header">
-        <h4>Timeline</h4>
+        <div className="tl-title-group">
+          <h4>Timeline</h4>
+          <TimelineToolbox
+            canSplit={tracks.some((l) => !isEmptyTrack(l))}
+            canDelete={selectedSegments.length > 0}
+            bin={bin ?? []}
+            onAddTrack={addEmptyTrack}
+            onSplit={splitAtPlayhead}
+            onDelete={deleteSelected}
+            onRestore={restore}
+          />
+          {toolNote && (
+            <span className="tl-tool-note" role="status">
+              {toolNote}
+            </span>
+          )}
+        </div>
         <div className="track-manager-actions">
           <input
             ref={importInputRef}
@@ -609,6 +808,24 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
             onChange={async (e) => {
               const input = e.currentTarget;
               await importFiles(input.files);
+              input.value = '';
+            }}
+          />
+          <input
+            ref={fillInputRef}
+            type="file"
+            style={{ display: 'none' }}
+            onChange={async (e) => {
+              const input = e.currentTarget;
+              const target = fillTargetRef.current;
+              if (target) {
+                await importIntoTrack(
+                  input.files?.[0],
+                  target.id,
+                  target.type as EmptyTrackType
+                );
+              }
+              fillTargetRef.current = null;
               input.value = '';
             }}
           />
@@ -664,6 +881,7 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
                 layerIndex={row.layerIndex}
                 first={row.first}
                 last={row.last}
+                onChooseFile={chooseFileFor}
               />
             )
           )}
@@ -711,7 +929,9 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
               }
               const layer = row.layer;
               const span = spans.get(layer.id)!;
-              const selected = layer.id === selectedLayerId;
+              const offset = layer.offset ?? 0;
+              const segments = segmentsByLayer.get(layer.id) ?? [];
+              const trackSelected = layer.id === selectedLayerId;
               const dragging = dragInfo?.layerId === layer.id;
               // Merge cues that would sit within 2px of each other at this zoom
               const cueBlocks = mergeSpansForDisplay(
@@ -727,55 +947,82 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
                       embeddedJobKey(source.assetId, source.trackKey)
                     ]?.progress ?? 0)
                   : undefined;
+              const empty = isEmptyTrack(layer);
+              const split = segments.length > 1 || !!layer.segments;
               return (
                 <div key={layer.id} className="tl-lane">
-                  <div
-                    className={`tl-bar type-${layer.type} ${layer.visible ? '' : 'off'} ${
-                      layer.type !== 'video' && !layer.includeInExport
-                        ? 'excluded'
-                        : ''
-                    } ${
-                      selected ? 'selected' : ''
-                    } ${dragging ? 'dragging' : ''} ${status ? `status-${status}` : ''}`}
-                    style={{
-                      left: toX(span.start),
-                      width: Math.max(6, (span.end - span.start) * pxPerSec),
-                    }}
-                    tabIndex={0}
-                    role="slider"
-                    aria-label={`${layer.name} offset`}
-                    aria-valuenow={layer.offset ?? 0}
-                    aria-valuetext={formatOffsetLabel(layer.offset ?? 0)}
-                    title={`${layer.name}\nOffset ${formatOffsetLabel(layer.offset ?? 0)}\nDrag to move • Alt: no snapping • ←/→: 1 frame • Shift+←/→: 1s`}
-                    onPointerDown={(e) => onBarPointerDown(e, layer, span)}
-                    onPointerMove={onBarPointerMove}
-                    onPointerUp={endDrag}
-                    onPointerCancel={endDrag}
-                    onKeyDown={(e) => onBarKeyDown(e, layer)}
-                  >
-                    {cueBlocks.map((cue) => (
-                      <span
-                        key={cue.start}
-                        className="tl-cue"
-                        style={{
-                          left: cue.start * pxPerSec,
-                          width: Math.max(1, (cue.end - cue.start) * pxPerSec),
-                        }}
-                      />
-                    ))}
-                    {progress !== undefined && (
-                      <span
-                        className="tl-bar-progress"
-                        style={{ width: `${Math.round(progress * 100)}%` }}
-                      />
-                    )}
-                    <span className="tl-bar-label">
-                      {layer.name}
-                      {progress !== undefined &&
-                        ` — ${layer.type === 'audio' ? 'converting' : 'reading'} ${Math.round(progress * 100)}%`}
-                      {status === 'error' && ' — failed'}
+                  {segments.length === 0 && (
+                    <span className="tl-lane-empty">
+                      {empty
+                        ? 'Empty track: use “Choose file…” to fill it'
+                        : 'Everything deleted: restore parts from the bin'}
                     </span>
-                  </div>
+                  )}
+                  {segments.map((seg, index) => {
+                    const segSelected =
+                      trackSelected && seg.id === selectedSegmentId;
+                    const segStartX = toX(offset + seg.start);
+                    return (
+                      <div
+                        key={seg.id}
+                        className={`tl-bar type-${layer.type} ${layer.visible ? '' : 'off'} ${
+                          layer.type !== 'video' && !layer.includeInExport
+                            ? 'excluded'
+                            : ''
+                        } ${segSelected ? 'selected' : ''} ${
+                          trackSelected && !segSelected ? 'track-selected' : ''
+                        } ${dragging ? 'dragging' : ''} ${status ? `status-${status}` : ''}`}
+                        style={{
+                          left: segStartX,
+                          width: Math.max(6, (seg.end - seg.start) * pxPerSec),
+                        }}
+                        tabIndex={0}
+                        role="slider"
+                        aria-label={`${layer.name}${split ? ` part ${index + 1}` : ''} offset`}
+                        aria-valuenow={offset}
+                        aria-valuetext={formatOffsetLabel(offset)}
+                        title={`${layer.name}${split ? ` — part ${index + 1} of ${segments.length}` : ''}\n${formatPlayerTime(offset + seg.start)} → ${formatPlayerTime(offset + seg.end)}\nOffset ${formatOffsetLabel(offset)}\nClick to select • Drag to move the track • Alt: no snapping • ←/→: 1 frame • Shift+←/→: 1s`}
+                        onPointerDown={(e) => onBarPointerDown(e, layer, seg.id)}
+                        onPointerMove={onBarPointerMove}
+                        onPointerUp={endDrag}
+                        onPointerCancel={endDrag}
+                        onFocus={() => {
+                          if (!segSelected) selectLayer(layer.id, seg.id);
+                        }}
+                        onKeyDown={(e) => onBarKeyDown(e, layer)}
+                      >
+                        {cueBlocks
+                          .filter((c) => c.end > seg.start && c.start < seg.end)
+                          .map((cue) => {
+                            const start = Math.max(cue.start, seg.start);
+                            const end = Math.min(cue.end, seg.end);
+                            return (
+                              <span
+                                key={cue.start}
+                                className="tl-cue"
+                                style={{
+                                  left: (start - seg.start) * pxPerSec,
+                                  width: Math.max(1, (end - start) * pxPerSec),
+                                }}
+                              />
+                            );
+                          })}
+                        {index === 0 && progress !== undefined && (
+                          <span
+                            className="tl-bar-progress"
+                            style={{ width: `${Math.round(progress * 100)}%` }}
+                          />
+                        )}
+                        <span className="tl-bar-label">
+                          {layer.name}
+                          {index === 0 &&
+                            progress !== undefined &&
+                            ` — ${layer.type === 'audio' ? 'converting' : 'reading'} ${Math.round(progress * 100)}%`}
+                          {status === 'error' && ' — failed'}
+                        </span>
+                      </div>
+                    );
+                  })}
                   {dragging && (
                     <span
                       className="tl-drag-badge"
@@ -807,11 +1054,14 @@ export const TrackManager: React.FC<TrackManagerProps> = ({
       </div>
 
       <p className="track-hint">
-        Drag a bar to shift its track: right delays it, left advances it. Bars
-        snap to 0, the playhead and other tracks’ edges (hold <kbd>Alt</kbd> to
-        move freely). Select a bar and use <kbd>←</kbd>/<kbd>→</kbd> for 1-frame
-        nudges, <kbd>Shift</kbd> for 1s. Click the ruler to seek. Alternative
-        tracks (dubs, subtitle languages) are mutually exclusive.
+        <kbd>S</kbd> splits the selected track at the playhead (
+        <kbd>Shift</kbd>+<kbd>S</kbd>: every track); click a part and press{' '}
+        <kbd>Delete</kbd> to remove it. Deleted parts go to the bin, which
+        restores them into the Restored section. Drag a bar to shift its whole
+        track: right delays it, left advances it. Bars snap to 0, the playhead
+        and other parts’ edges (hold <kbd>Alt</kbd> to move freely);{' '}
+        <kbd>←</kbd>/<kbd>→</kbd> nudge 1 frame, <kbd>Shift</kbd> 1s. Click the
+        ruler to seek.
       </p>
     </div>
   );

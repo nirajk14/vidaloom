@@ -11,6 +11,7 @@ import type {
   VideoLayer,
 } from '../../types/project';
 import { ExportPlan, ExportTrack, resolveContainer } from './exportPlan';
+import { mergeTouching } from '../timeline/segments';
 
 /** A file the export needs, and the tracks reading from it. */
 export interface ExportSourceFile {
@@ -61,6 +62,13 @@ const baseName = (name: string) => {
 const plainName = (name: string) =>
   name.replace(/^(Audio|Captions|Video):\s*/, '');
 
+/** Extra timing for a split track: where its kept parts start and how long they last. */
+interface SegmentTiming {
+  /** Track seconds skipped at the start (added to offset and trim). */
+  start: number;
+  duration?: number;
+}
+
 export function buildProjectExport(project: CompositionProject): ProjectExport {
   const assets = new Map(project.assets.map((a) => [a.id, a]));
   const files: ExportSourceFile[] = [];
@@ -81,35 +89,82 @@ export function buildProjectExport(project: CompositionProject): ProjectExport {
       .findIndex((t) => t.key === trackKey);
   };
 
+  const notes: string[] = [];
+
+  /**
+   * Which part of a track goes into the file. Stream copy can't cut gaps out of the
+   * middle of a stream yet (that needs the re-encoding export), so the file gets
+   * everything from the first kept part to the end of the last one.
+   */
+  const segmentTiming = (
+    layer: VideoLayer | AudioLayer | CaptionLayer
+  ): SegmentTiming | null => {
+    if (!layer.segments) return { start: 0 };
+    const ranges = mergeTouching(layer.segments);
+    if (ranges.length === 0) {
+      notes.push(`${layer.name}: everything was deleted, so it is left out.`);
+      return null;
+    }
+    if (ranges.length > 1) {
+      notes.push(
+        `${layer.name}: deleted parts in the middle are still in the export (cutting gaps out needs the re-encoding export); only the start and end are trimmed.`
+      );
+    }
+    const first = ranges[0];
+    const last = ranges[ranges.length - 1];
+    return { start: first.start, duration: last.end - first.start };
+  };
+
+  const hasFile = (l: VideoLayer | AudioLayer | CaptionLayer) =>
+    l.type === 'caption' ? !!l.subtitleAssetId || !!l.embeddedSource : !!l.assetId;
+
+  const restoredVideo = project.layers.filter(
+    (l) => l.type === 'video' && l.restoredFrom
+  );
+  if (restoredVideo.length > 0) {
+    notes.push(
+      'Restored video parts are only in the preview for now: the export keeps one video stream.'
+    );
+  }
+
   const video = project.layers.filter(
-    (l): l is VideoLayer => l.type === 'video'
+    (l): l is VideoLayer => l.type === 'video' && !l.restoredFrom && hasFile(l)
   );
   const audio = project.layers.filter(
-    (l): l is AudioLayer => l.type === 'audio' && l.includeInExport
+    (l): l is AudioLayer =>
+      l.type === 'audio' && l.includeInExport && hasFile(l)
   );
   const captions = project.layers.filter(
-    (l): l is CaptionLayer => l.type === 'caption' && l.includeInExport
+    (l): l is CaptionLayer =>
+      l.type === 'caption' && l.includeInExport && hasFile(l)
   );
 
   const tracks: ExportTrack[] = [];
-  const notes: string[] = [];
 
   for (const layer of video) {
     const asset = assets.get(layer.assetId);
     if (!asset) continue;
+    const timing = segmentTiming(layer);
+    if (!timing) continue;
+    const rate = layer.playbackRate > 0 ? layer.playbackRate : 1;
     tracks.push({
       kind: 'video',
       source: sourceIndex(asset),
       streamIndex: 0,
-      offset: layer.offset ?? 0,
-      trim: layer.sourceStartTime ?? 0,
+      offset: (layer.offset ?? 0) + timing.start,
+      trim: (layer.sourceStartTime ?? 0) + timing.start * rate,
+      duration: timing.duration,
       isDefault: true,
     });
   }
 
   // The previewed track of each kind is the default one; otherwise the first included
   const pickDefault = <T extends AudioLayer | CaptionLayer>(layers: T[]) =>
-    (layers.find((l) => l.visible) ?? layers[0])?.id;
+    (
+      layers.find((l) => l.visible && !l.restoredFrom) ??
+      layers.find((l) => !l.restoredFrom) ??
+      layers[0]
+    )?.id;
   const defaultAudio = pickDefault(audio);
   const defaultCaption = pickDefault(captions);
 
@@ -117,8 +172,15 @@ export function buildProjectExport(project: CompositionProject): ProjectExport {
     const kind = layer.type === 'audio' ? 'audio' : 'subtitle';
     const isDefault =
       layer.id === (kind === 'audio' ? defaultAudio : defaultCaption);
-    const offset = layer.offset ?? 0;
-    const trim = layer.type === 'audio' ? (layer.sourceStartTime ?? 0) : 0;
+    const timing = segmentTiming(layer);
+    if (!timing) continue;
+    const rate =
+      layer.type === 'audio' && layer.playbackRate > 0 ? layer.playbackRate : 1;
+    const offset = (layer.offset ?? 0) + timing.start;
+    const trim =
+      (layer.type === 'audio' ? (layer.sourceStartTime ?? 0) : 0) +
+      timing.start * rate;
+    const duration = timing.duration;
 
     if (layer.embeddedSource) {
       // Exported from the original stream, never from the preview copy
@@ -138,7 +200,10 @@ export function buildProjectExport(project: CompositionProject): ProjectExport {
         streamIndex,
         offset,
         trim,
+        duration,
         isDefault,
+        // A restored part is a stream of its own: name it so it can be told apart
+        ...(layer.restoredFrom ? { title: plainName(layer.name) } : {}),
       });
       continue;
     }
@@ -154,6 +219,7 @@ export function buildProjectExport(project: CompositionProject): ProjectExport {
       streamIndex: 0,
       offset,
       trim,
+      duration,
       isDefault,
       title: plainName(layer.name),
       language: languageCodeFor(layer.language),

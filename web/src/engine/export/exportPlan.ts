@@ -28,6 +28,8 @@ export const ExportTrackSchema = z.object({
   offset: z.number().finite().min(-86400).max(86400),
   /** Seconds skipped at the start of the source stream. */
   trim: z.number().finite().min(0).max(86400).default(0),
+  /** Seconds of the stream to keep after `trim` (absent = to the end). */
+  duration: z.number().finite().positive().max(86400).optional(),
   /** Marked as the default track of its kind (players pick it first). */
   isDefault: z.boolean().default(false),
   /** Only set for tracks from separate files; embedded streams keep their own tags. */
@@ -192,18 +194,32 @@ export function buildFfmpegCommand(
 
   // One FFmpeg input per (source, timing): the same file is opened again when two of
   // its streams need different offsets.
-  const inputs: { source: number; ss: number; itsoffset: number }[] = [];
+  const inputs: {
+    source: number;
+    ss: number;
+    itsoffset: number;
+    /** Seconds to read from `ss` (undefined = to the end). */
+    t?: number;
+  }[] = [];
   const inputFor = (track: ExportTrack) => {
-    const ss = track.trim + Math.max(0, -track.offset);
+    const advance = Math.max(0, -track.offset);
+    const ss = track.trim + advance;
     const itsoffset = Math.max(0, track.offset);
+    const t =
+      track.duration === undefined
+        ? undefined
+        : Math.max(0.001, track.duration - advance);
     let index = inputs.findIndex(
       (i) =>
         i.source === track.source &&
         Math.abs(i.ss - ss) < 0.0005 &&
-        Math.abs(i.itsoffset - itsoffset) < 0.0005
+        Math.abs(i.itsoffset - itsoffset) < 0.0005 &&
+        (i.t === undefined
+          ? t === undefined
+          : t !== undefined && Math.abs(i.t - t) < 0.0005)
     );
     if (index === -1)
-      index = inputs.push({ source: track.source, ss, itsoffset }) - 1;
+      index = inputs.push({ source: track.source, ss, itsoffset, t }) - 1;
     return index;
   };
 
@@ -320,6 +336,7 @@ export function buildFfmpegCommand(
   for (const input of inputs) {
     if (input.ss > 0) args.push('-ss', seconds(input.ss));
     if (input.itsoffset > 0) args.push('-itsoffset', seconds(input.itsoffset));
+    if (input.t !== undefined) args.push('-t', seconds(input.t));
     args.push('-i', inputPaths[input.source]);
   }
   args.push(...maps);

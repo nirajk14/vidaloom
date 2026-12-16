@@ -1,7 +1,8 @@
 import React from 'react';
 import { Audio, Sequence, useVideoConfig } from 'remotion';
 import { AudioLayer } from '../../types/project';
-import { computeMediaTrackFrames } from '../../engine/timeline/trackOffset';
+import { computeSegmentPlacements } from '../../engine/timeline/trackOffset';
+import { mergeTouching } from '../../engine/timeline/segments';
 
 interface AudioLayerProps {
   layer: AudioLayer;
@@ -21,33 +22,40 @@ export const AudioLayerComponent: React.FC<AudioLayerProps> = ({
     return null;
   }
 
-  const placement = computeMediaTrackFrames({
+  // One piece per kept part; parts that touch play as one piece
+  const placements = computeSegmentPlacements({
     offsetSeconds: layer.offset ?? 0,
     sourceStartTime: layer.sourceStartTime,
     playbackRate: layer.playbackRate,
     fps,
     trackDurationSeconds: sourceDurationSeconds,
     compositionDurationSeconds: durationInFrames / fps,
+    segments: layer.segments ? mergeTouching(layer.segments) : undefined,
   });
 
-  if (!placement.shouldRender) {
+  if (placements.length === 0) {
     return null;
   }
 
   return (
-    <Sequence
-      from={placement.sequenceFromFrame}
-      durationInFrames={placement.sequenceDurationInFrames}
-      layout="none"
-      name={layer.name}
-    >
-      <Audio
-        src={src}
-        volume={layer.volume ?? 1}
-        muted={layer.muted ?? false}
-        playbackRate={layer.playbackRate ?? 1}
-        trimBefore={placement.trimBeforeFrame}
-      />
-    </Sequence>
+    <>
+      {placements.map((placement) => (
+        <Sequence
+          key={placement.key}
+          from={placement.sequenceFromFrame}
+          durationInFrames={placement.sequenceDurationInFrames}
+          layout="none"
+          name={layer.name}
+        >
+          <Audio
+            src={src}
+            volume={layer.volume ?? 1}
+            muted={layer.muted ?? false}
+            playbackRate={layer.playbackRate ?? 1}
+            trimBefore={placement.trimBeforeFrame}
+          />
+        </Sequence>
+      ))}
+    </>
   );
 };

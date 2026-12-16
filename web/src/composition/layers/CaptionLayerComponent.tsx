@@ -6,6 +6,7 @@ import {
   CaptionStyleSchema,
 } from '../../types/project';
 import { findActiveCuesWithOffset } from '../../engine/timeline/trackOffset';
+import { isInSegments } from '../../engine/timeline/segments';
 import { applyOpacityToColor } from '../../utils/colorUtils';
 import {
   computeSubtitleMetrics,
@@ -40,6 +41,9 @@ export const CaptionLayerComponent: React.FC<CaptionLayerProps> = ({
   styleOverride,
 }) => {
   if (!layer.visible) return null;
+  // Deleted parts of the track show nothing
+  if (!isInSegments(layer.segments, currentTimeInSeconds - (layer.offset ?? 0)))
+    return null;
 
   const activeCues = findActiveCuesWithOffset(
     cues,

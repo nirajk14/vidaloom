@@ -168,6 +168,19 @@ export function computeCompositionDuration(
 
     const rate = layer.playbackRate > 0 ? layer.playbackRate : 1;
     const offset = layer.offset ?? 0;
+
+    if (layer.segments) {
+      // Split track: it lasts until its last kept part ends
+      const length = Math.max(0, duration - (layer.sourceStartTime ?? 0)) / rate;
+      const lastEnd = layer.segments.reduce(
+        (end, s) => Math.max(end, Math.min(s.end, length)),
+        0
+      );
+      if (lastEnd > 0 && offset + lastEnd > 0)
+        maxEnd = Math.max(maxEnd, offset + lastEnd);
+      continue;
+    }
+
     const playableSource =
       duration - (layer.sourceStartTime ?? 0) - Math.max(0, -offset) * rate;
     if (playableSource <= 0) continue;
@@ -181,7 +194,12 @@ export function computeCompositionDuration(
   for (const layer of project.layers) {
     if (layer.type !== 'caption' || !layer.visible || !layer.subtitleAssetId)
       continue;
-    const end = subtitleEnds[layer.subtitleAssetId];
+    const end = layer.segments
+      ? Math.min(
+          subtitleEnds[layer.subtitleAssetId] ?? 0,
+          layer.segments.reduce((e, s) => Math.max(e, s.end), 0)
+        )
+      : subtitleEnds[layer.subtitleAssetId];
     if (end) maxEnd = Math.max(maxEnd, Math.max(0, (layer.offset ?? 0) + end));
   }
   return maxEnd > 0 ? maxEnd + 1 : Math.max(1, project.settings.duration);
@@ -253,8 +271,56 @@ export function guessTrackLanguageLabel(filename: string): string | undefined {
 export function isNativeAudioTrack(layer: Layer): boolean {
   return (
     layer.type === 'audio' &&
+    // A restored part plays on its own, never through the video element
+    !layer.restoredFrom &&
     !!layer.embeddedSource &&
     !layer.status &&
     layer.assetId === layer.embeddedSource.assetId
   );
+}
+
+export interface SegmentPlacementInput {
+  offsetSeconds: number;
+  sourceStartTime?: number;
+  playbackRate?: number;
+  fps: number;
+  trackDurationSeconds?: number;
+  compositionDurationSeconds: number;
+  /** Kept parts in track time; undefined = the whole track. */
+  segments?: { start: number; end: number }[];
+}
+
+/**
+ * Placement of each kept part of a media track. A part [start, end) behaves like a
+ * track of its own that starts `start` seconds later and further into the source,
+ * and stops at `end`.
+ */
+export function computeSegmentPlacements({
+  segments,
+  ...input
+}: SegmentPlacementInput): (MediaTrackPlacement & { key: string })[] {
+  if (!segments) {
+    const whole = computeMediaTrackFrames(input);
+    return whole.shouldRender ? [{ ...whole, key: 'whole' }] : [];
+  }
+  const rate =
+    input.playbackRate && input.playbackRate > 0 ? input.playbackRate : 1;
+  const sourceStart = Math.max(0, input.sourceStartTime ?? 0);
+  const result: (MediaTrackPlacement & { key: string })[] = [];
+  for (const segment of segments) {
+    if (segment.end <= segment.start) continue;
+    const segmentSourceEnd = sourceStart + segment.end * rate;
+    const placement = computeMediaTrackFrames({
+      ...input,
+      offsetSeconds: input.offsetSeconds + segment.start,
+      sourceStartTime: sourceStart + segment.start * rate,
+      trackDurationSeconds:
+        input.trackDurationSeconds === undefined
+          ? segmentSourceEnd
+          : Math.min(input.trackDurationSeconds, segmentSourceEnd),
+    });
+    if (placement.shouldRender)
+      result.push({ ...placement, key: `${segment.start}` });
+  }
+  return result;
 }
