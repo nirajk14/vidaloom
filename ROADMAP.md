@@ -438,9 +438,13 @@ here comes before the visualizer and kinetic typography (Phase 3).
         -   **D0 --- Setup** ✅ CMake project, main window with menus,
             Qt and libmpv linked, `desktop/build.sh`, `start-desktop.bat`,
             `--smoke-test` build check.
-        -   **D1 --- Project model and import:** the same project model as
-            the web app (JSON-compatible); open files by path; probe them
-            with FFprobe from `tools/` into tracks.
+        -   **D1 --- Project model and import** ✅ the same project model as
+            the web app (JSON-compatible, fields the desktop doesn't edit
+            yet are kept on save); open files by path (menu, drag and drop,
+            command line); probe them with FFprobe from `tools/` into tracks
+            (every audio/subtitle stream of a video becomes a track, as in
+            the web app); track list by section; new/open/save `.vidaloom`
+            projects.
         -   **D2 --- Subtitles:** parse SRT/VTT/ASS (and embedded tracks)
             into cues; cue list.
         -   **D3 --- Playback:** libmpv player embedded in the window

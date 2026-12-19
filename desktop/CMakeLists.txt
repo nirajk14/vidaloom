@@ -25,7 +25,19 @@ qt_add_executable(vidaloom
     src/main.cpp
     src/MainWindow.cpp
     src/MainWindow.h
+    src/media/MediaProbe.cpp
+    src/media/MediaProbe.h
+    src/model/Project.cpp
+    src/model/Project.h
+    src/model/ProjectEdit.cpp
+    src/model/ProjectEdit.h
+    src/model/ProjectFile.cpp
+    src/model/ProjectFile.h
+    src/ui/TrackList.cpp
+    src/ui/TrackList.h
 )
+
+target_include_directories(vidaloom PRIVATE src)
 
 target_compile_definitions(vidaloom PRIVATE
     VIDALOOM_VERSION="${PROJECT_VERSION}"
