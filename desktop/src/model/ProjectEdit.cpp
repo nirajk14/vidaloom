@@ -87,12 +87,12 @@ void setTrackEnabled(Project &project, const QString &layerId, bool enabled)
     project.touch();
 }
 
-QString addImportedAsset(Project &project, const Asset &asset)
+QString addTrackForAsset(Project &project, const QString &assetId)
 {
-    project.assets.append(asset);
-    if (asset.duration && *asset.duration > project.settings.duration)
-        project.settings.duration = std::ceil(*asset.duration);
-
+    const Asset *found = project.findAsset(assetId);
+    if (!found)
+        return {};
+    const Asset asset = *found; // the list may grow below
     const double length = asset.duration.value_or(project.settings.duration);
     const QString language = guessTrackLanguageLabel(asset.name);
 
@@ -121,6 +121,55 @@ QString addImportedAsset(Project &project, const Asset &asset)
     project.layers.append(layer);
     // A newly added alternative track becomes the active one among its alternatives
     setTrackEnabled(project, layer.id, true);
+    project.touch();
+    return layer.id;
+}
+
+QString addTrackForStream(Project &project, const QString &assetId, const QString &trackKey,
+                          bool enable)
+{
+    const Asset *asset = project.findAsset(assetId);
+    const EmbeddedTrack *track = asset ? asset->findTrack(trackKey) : nullptr;
+    if (!track || track->kind == TrackKind::Video)
+        return {};
+
+    // Embedded streams share the clock of the video's own track
+    const Layer *parent = nullptr;
+    for (const Layer &l : project.layers)
+        if (l.type == LayerType::Video && l.assetId == assetId && !parent)
+            parent = &l;
+
+    const bool isAudio = track->kind == TrackKind::Audio;
+    Layer t = baseLayer(isAudio ? LayerType::Audio : LayerType::Caption,
+                        (isAudio ? QStringLiteral("Audio: ") : QStringLiteral("Captions: "))
+                            + embeddedTrackTitle(*track),
+                        asset->duration.value_or(project.settings.duration),
+                        project.layers.size());
+    t.visible = false;
+    t.language = track->language;
+    t.trackRole = TrackRole::Alternative;
+    t.offset = parent ? parent->offset : 0;
+    t.embeddedAssetId = asset->id;
+    t.embeddedTrackKey = track->key;
+    if (isAudio) {
+        // Plays straight from the container (libmpv reads every stream)
+        t.assetId = asset->id;
+        t.sourceStartTime = parent ? parent->sourceStartTime : 0;
+    }
+    project.layers.append(t);
+    if (enable)
+        setTrackEnabled(project, t.id, true);
+    project.touch();
+    return t.id;
+}
+
+QString addImportedAsset(Project &project, const Asset &asset)
+{
+    project.assets.append(asset);
+    if (asset.duration && *asset.duration > project.settings.duration)
+        project.settings.duration = std::ceil(*asset.duration);
+
+    const QString layerId = addTrackForAsset(project, asset.id);
 
     // Every audio and subtitle stream of a video becomes a track right away, in file
     // order. Track 0 of each kind is enabled unless that kind is already enabled.
@@ -133,7 +182,6 @@ QString addImportedAsset(Project &project, const Asset &asset)
             captionOn |= l.type == LayerType::Caption;
         }
         bool firstAudio = true, firstSubtitle = true;
-
         for (const EmbeddedTrack &track : asset.embeddedTracks) {
             if (track.kind == TrackKind::Video)
                 continue;
@@ -141,31 +189,25 @@ QString addImportedAsset(Project &project, const Asset &asset)
             bool &first = isAudio ? firstAudio : firstSubtitle;
             const bool enable = first && !(isAudio ? audioOn : captionOn);
             first = false;
-
-            const QString title = embeddedTrackTitle(track);
-            Layer t = baseLayer(isAudio ? LayerType::Audio : LayerType::Caption,
-                                (isAudio ? QStringLiteral("Audio: ") : QStringLiteral("Captions: "))
-                                    + title,
-                                length, project.layers.size());
-            t.visible = false;
-            t.language = track.language;
-            t.trackRole = TrackRole::Alternative;
-            t.offset = layer.offset; // embedded streams share the video's clock
-            t.embeddedAssetId = asset.id;
-            t.embeddedTrackKey = track.key;
-            if (isAudio) {
-                // Plays straight from the container (libmpv reads every stream)
-                t.assetId = asset.id;
-                t.sourceStartTime = layer.sourceStartTime;
-            }
-            project.layers.append(t);
-            if (enable)
-                setTrackEnabled(project, t.id, true);
+            addTrackForStream(project, asset.id, track.key, enable);
         }
     }
 
     project.touch();
-    return layer.id;
+    return layerId;
+}
+
+void removeAsset(Project &project, const QString &assetId)
+{
+    project.layers.removeIf([&](const Layer &l) {
+        return l.embeddedAssetId == assetId
+               || ((l.type == LayerType::Video || l.type == LayerType::Audio) && l.assetId == assetId)
+               || (l.type == LayerType::Caption && l.subtitleAssetId == assetId);
+    });
+    project.assets.removeIf([&](const Asset &a) { return a.id == assetId; });
+    for (int i = 0; i < project.layers.size(); ++i)
+        project.layers[i].zIndex = i;
+    project.touch();
 }
 
 } // namespace vl

@@ -33,8 +33,15 @@ qt_add_executable(vidaloom
     src/model/ProjectEdit.h
     src/model/ProjectFile.cpp
     src/model/ProjectFile.h
-    src/ui/TrackList.cpp
-    src/ui/TrackList.h
+    src/ui/FilesPanel.cpp
+    src/ui/FilesPanel.h
+    src/ui/Format.h
+    src/ui/Inspector.cpp
+    src/ui/Inspector.h
+    src/ui/Theme.cpp
+    src/ui/Theme.h
+    src/ui/TimelineView.cpp
+    src/ui/TimelineView.h
 )
 
 target_include_directories(vidaloom PRIVATE src)

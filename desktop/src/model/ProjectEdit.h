@@ -15,6 +15,17 @@ namespace vl {
  */
 QString addImportedAsset(Project &project, const Asset &asset);
 
+/** Adds another track for a file already in the project (its own picture, sound or
+ *  text, not its streams). Returns the new track's id, or empty if there is no such file. */
+QString addTrackForAsset(Project &project, const QString &assetId);
+
+/** Adds a track for one audio or subtitle stream inside a file. Returns its id, or empty. */
+QString addTrackForStream(Project &project, const QString &assetId, const QString &trackKey,
+                          bool enable = true);
+
+/** Removes a file and every track that uses it (as the web store's removeAsset). */
+void removeAsset(Project &project, const QString &assetId);
+
 /** Enables or disables a track; enabling an alternative track disables its alternatives. */
 void setTrackEnabled(Project &project, const QString &layerId, bool enabled);
 

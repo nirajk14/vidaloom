@@ -10,6 +10,7 @@
 #include "media/MediaProbe.h"
 #include "model/ProjectEdit.h"
 #include "model/ProjectFile.h"
+#include "ui/Theme.h"
 
 namespace {
 
@@ -72,6 +73,7 @@ int main(int argc, char *argv[])
     if (parser.isSet(saveProject))
         return importAndSave(inputs, parser.value(saveProject));
 
+    vl::theme::apply(app);
     MainWindow window;
     window.show();
 

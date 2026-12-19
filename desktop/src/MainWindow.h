@@ -5,13 +5,18 @@
 #include <QMainWindow>
 #include <QStringList>
 
+class QMenu;
+
 namespace vl {
+class FilesPanel;
+class Inspector;
 class MediaProbe;
-class TrackList;
+class TimelineView;
 } // namespace vl
 
-// Top-level editor window: the project, its track list, and the File menu. The player
-// and timeline come in later desktop milestones (D3, D4).
+// Top-level editor window, laid out like a video editor: Files on the left, the viewer
+// in the middle, the inspector on the right and the timeline along the bottom. Every
+// panel is a dock that can be moved, floated or closed; the layout is remembered.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -30,6 +35,10 @@ protected:
     void dropEvent(QDropEvent *event) override;
 
 private:
+    void buildMenusAndToolbar();
+    void buildPanels();
+    void resetLayout();
+
     void newProject();
     void openProject();
     bool save();
@@ -37,18 +46,28 @@ private:
     bool saveTo(const QString &path);
     void chooseFilesToImport();
     void importNext();
+    void addToTimeline(const QString &assetId, const QString &trackKey);
+    void removeFile(const QString &assetId);
     /** Asks to save unsaved changes; false = the user cancelled. */
     bool maybeSave();
     void setProject(const vl::Project &project, const QString &path);
     void projectChanged();
     void updateTitle();
+    void addRecent(const QString &path);
+    void updateRecentMenu();
     void showAbout();
 
     vl::Project m_project;
     QString m_projectPath;
     bool m_modified = false;
 
-    vl::TrackList *m_tracks = nullptr;
+    vl::FilesPanel *m_files = nullptr;
+    vl::TimelineView *m_timeline = nullptr;
+    vl::Inspector *m_inspector = nullptr;
+    QMenu *m_recentMenu = nullptr;
+    QMenu *m_panelsMenu = nullptr;
+    QByteArray m_defaultState;
+
     vl::MediaProbe *m_probe = nullptr;
     QStringList m_importQueue;
     QStringList m_importErrors;
